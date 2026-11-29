@@ -1237,8 +1237,8 @@ export default function Reader({ bookId, at }: { bookId: number; at?: string }):
 
         {footnote && (
           <Popover point={footnote} label="Footnote">
-            <div className="w-80 max-w-[70vw] p-1.5">
-              <p className="max-h-56 overflow-y-auto text-[13px] leading-relaxed whitespace-pre-line">
+            <div className="w-max max-w-[min(24rem,80vw)] p-1.5">
+              <p className="max-h-[15.5rem] overflow-y-auto text-[15px] leading-relaxed whitespace-pre-line">
                 {footnote.text}
               </p>
               <div className="mt-2 flex justify-end">
