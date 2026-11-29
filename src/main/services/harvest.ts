@@ -9,7 +9,7 @@ import {
 } from '../repos/metadata'
 import { fetchCandidates, type OlBook } from './openlibrary'
 
-export const DISCOVERY_REQUEST_LIMIT = 8
+const DISCOVERY_REQUEST_LIMIT = 8
 const MAX_SUBJECT_QUERIES = 6
 const MAX_AUTHOR_SUBJECT_QUERIES = 2
 const PER_SUBJECT_QUERY = 50
@@ -22,20 +22,20 @@ export function isTopicSubject(subject: string): boolean {
 }
 
 // Containment only: synonyms would need a table not worth maintaining.
-export interface DiscoveryBook {
+interface DiscoveryBook {
   title: string
   author: string | null
   subjects: string[]
 }
 
-export interface DiscoveryQuery {
+interface DiscoveryQuery {
   query: string
   label: string
   source: string
   limit: number
 }
 
-export interface DiscoveryPlan {
+interface DiscoveryPlan {
   subjects: DiscoveryQuery[]
   authors: DiscoveryQuery[]
 }

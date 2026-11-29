@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-export type CachedEmbedding = number[]
+type CachedEmbedding = number[]
 
 interface CacheFile {
   version: 1

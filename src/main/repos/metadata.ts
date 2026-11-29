@@ -187,7 +187,7 @@ function sameAuthor(left: string | null, right: string | null): boolean {
 // different Work IDs. Keep this deliberately narrow: a matching author, a
 // whole-title containment, and at least two meaningful words in the shorter
 // title. This avoids treating one-word series titles such as Dune as copies.
-export function likelySameBook(
+function likelySameBook(
   left: { title: string; author: string | null },
   right: { title: string; author: string | null }
 ): boolean {
@@ -328,7 +328,7 @@ export function recordFeedback(db: Database, olid: string, action: 'dismissed' |
   ).run(olid, action, candidate?.title ?? null, candidate?.author ?? null)
 }
 
-export interface DismissedBook {
+interface DismissedBook {
   olid: string
   // Null for a refusal made before the name was recorded.
   title: string | null

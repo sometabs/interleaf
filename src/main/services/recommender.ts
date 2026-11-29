@@ -237,7 +237,7 @@ export function tasteWeight(book: ProfileBook, now: number): number {
   return base * (0.5 + 0.5 * Math.pow(0.5, Math.max(0, years) / 2))
 }
 
-export interface RecommendOptions extends RecommendationQuery {
+interface RecommendOptions extends RecommendationQuery {
   // 0 = maximum diversity, 1 = pure relevance.
   diversity?: number
   // 0 or below disables the cap.

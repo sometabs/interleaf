@@ -7,7 +7,7 @@ import {
   type ZipEntry
 } from 'foliate-js/vendor/zip.js'
 
-export interface EpubDetails {
+interface EpubDetails {
   sha256: string
   title: string | null
   author: string | null

@@ -65,7 +65,7 @@ export interface OlBook {
 
 // Work-only fields used by metadata refresh. Keeping this separate from
 // OlBook prevents an arbitrary nested edition from becoming a saved book.
-export interface OlWorkRefresh {
+interface OlWorkRefresh {
   olid: string
   publishedYear: number | null
   pageCount: number | null
@@ -73,7 +73,7 @@ export interface OlWorkRefresh {
   description: string | null
 }
 
-export interface OlWorkDetail {
+interface OlWorkDetail {
   description: string | null
   subjects: string[]
   raw: unknown
@@ -318,7 +318,7 @@ interface WorkResponse {
   subjects?: string[]
 }
 
-export type OlWorkResult =
+type OlWorkResult =
   { kind: 'ok'; work: OlWorkDetail } | { kind: 'missing' } | { kind: 'unavailable' }
 
 // The only reliable way to resolve an OLID: `q=` does not match work ids.

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-export interface Message {
+interface Message {
   id: number
   text: string
   kind: 'error' | 'info'

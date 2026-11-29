@@ -37,7 +37,7 @@ function score(candidate: EpubCandidate, book: Book): number {
   return authorMatch ? 2 : 1
 }
 
-export interface Matches {
+interface Matches {
   // The one book that clearly matches, offered on its own; null when none or several do.
   clear: Book | null
   close: Book[]

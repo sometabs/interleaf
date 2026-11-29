@@ -28,7 +28,7 @@ export function relaunchOptions(appImage = process.env.APPIMAGE): { execPath: st
   return appImage ? { execPath: appImage } : undefined
 }
 
-export interface BackupResult {
+interface BackupResult {
   dir: string
   books: number
   notes: number
@@ -36,7 +36,7 @@ export interface BackupResult {
   epubs: number
 }
 
-export interface MarkdownExportResult {
+interface MarkdownExportResult {
   dir: string
   files: number
 }
@@ -49,7 +49,7 @@ export interface RestoreResult {
 }
 
 export class BackupError extends Error {}
-export class DatabaseIntegrityError extends BackupError {}
+class DatabaseIntegrityError extends BackupError {}
 
 export function isDatabaseCorruption(err: unknown): boolean {
   const cause = err as (Error & { code?: string }) | null
@@ -127,7 +127,7 @@ function referencedEpubs(db: Database.Database): Set<string> {
   return new Set(rows.map((row) => `${row.sha256}.epub`))
 }
 
-export function writeDatabaseSnapshot(db: Database.Database, target: string): void {
+function writeDatabaseSnapshot(db: Database.Database, target: string): void {
   // Copy the committed WAL contents along with the main file.
   db.prepare('VACUUM INTO ?').run(target)
 }

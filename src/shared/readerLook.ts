@@ -1,9 +1,9 @@
 export type ReaderTheme = 'auto' | 'light' | 'gray' | 'sepia' | 'dark' | 'black'
 export type ShownTheme = Exclude<ReaderTheme, 'auto'>
 export type ReaderFont = 'book' | 'serif' | 'sans'
-export type ReaderFlow = 'paginated' | 'scrolled'
+type ReaderFlow = 'paginated' | 'scrolled'
 export type PageCount = 'left' | 'position'
-export type ReaderAlign = 'book' | 'left' | 'justify'
+type ReaderAlign = 'book' | 'left' | 'justify'
 
 export interface ReaderLook {
   theme: ReaderTheme

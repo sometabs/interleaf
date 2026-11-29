@@ -1,6 +1,6 @@
 import type { Database } from 'better-sqlite3'
 
-export interface DataCounts {
+interface DataCounts {
   books: number
   notes: number
   quotes: number

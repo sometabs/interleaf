@@ -132,7 +132,7 @@ export function shownTheme(theme: ReaderTheme, appDark: boolean): ShownTheme {
   return appDark ? 'dark' : 'light'
 }
 
-export type ReaderLayout = 'two' | 'one' | 'scroll'
+type ReaderLayout = 'two' | 'one' | 'scroll'
 
 export function layoutOf(look: ReaderLook): ReaderLayout {
   if (look.flow === 'scrolled') return 'scroll'

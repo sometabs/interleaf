@@ -58,7 +58,7 @@ function kindleHighlight(highlight: KindleHighlight): SourceHighlight {
   }
 }
 
-export function parseExport(raw: string): ParsedExport {
+function parseExport(raw: string): ParsedExport {
   const withoutBom = raw.replace(/^\uFEFF/, '').trimStart()
   if (withoutBom.startsWith('{')) {
     return { source: 'calibre', highlights: parseCollection(raw).map(calibreHighlight) }

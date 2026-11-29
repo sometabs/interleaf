@@ -1,4 +1,4 @@
-export interface Placement {
+interface Placement {
   left: number
   top: number
   below: boolean

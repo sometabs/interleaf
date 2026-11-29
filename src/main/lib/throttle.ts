@@ -1,10 +1,10 @@
 /** Injectable so timing can be tested without real clocks. */
-export interface ThrottleDeps {
+interface ThrottleDeps {
   now?: () => number
   sleep?: (ms: number) => Promise<void>
 }
 
-export type Throttle = <T>(task: () => Promise<T>) => Promise<T>
+type Throttle = <T>(task: () => Promise<T>) => Promise<T>
 
 // One at a time, with `minIntervalMs` between the start of one and the next.
 export function createThrottle(minIntervalMs: number, deps: ThrottleDeps = {}): Throttle {

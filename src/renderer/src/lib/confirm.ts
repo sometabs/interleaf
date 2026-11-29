@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-export interface ConfirmRequest {
+interface ConfirmRequest {
   /** The question, as a statement of what is about to happen. */
   title: string
   /** What it costs. Skip it when the title already says everything. */

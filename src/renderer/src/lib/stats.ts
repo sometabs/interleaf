@@ -6,7 +6,7 @@ export interface CountedLabel {
   count: number
 }
 
-export interface LibraryStats {
+interface LibraryStats {
   totalBooks: number
   readBooks: number
   pagesRead: number
