@@ -10,7 +10,7 @@ import type {
   HarvestProgress,
   MetadataRefreshProgress,
   ReadingGoal,
-  ReadyUpdate,
+  UpdateState,
   SemanticProgress,
   Note
 } from '../../src/shared/api'
@@ -70,7 +70,7 @@ export interface FakeBridge {
   emitHarvestProgress: (progress: HarvestProgress) => void
   emitMetadataRefreshProgress: (progress: MetadataRefreshProgress) => void
   emitSemanticProgress: (progress: SemanticProgress) => void
-  emitUpdateReady: (update: ReadyUpdate) => void
+  emitUpdateState: (state: UpdateState) => void
 }
 
 export function installBridge(
@@ -86,7 +86,7 @@ export function installBridge(
   const listeners = new Set<(progress: HarvestProgress) => void>()
   const metadataListeners = new Set<(progress: MetadataRefreshProgress) => void>()
   const semanticListeners = new Set<(progress: SemanticProgress) => void>()
-  const updateListeners = new Set<(update: ReadyUpdate) => void>()
+  const updateListeners = new Set<(state: UpdateState) => void>()
 
   const state: FakeBridge = {
     books: initial.books ?? [],
@@ -105,7 +105,7 @@ export function installBridge(
     emitSemanticProgress: (progress) => {
       for (const listener of semanticListeners) listener(progress)
     },
-    emitUpdateReady: (update) => {
+    emitUpdateState: (update) => {
       for (const listener of updateListeners) listener(update)
     }
   }
@@ -124,11 +124,12 @@ export function installBridge(
       semanticListeners.add(listener)
       return () => semanticListeners.delete(listener)
     },
-    onUpdateReady: (listener) => {
+    onUpdateState: (listener) => {
       updateListeners.add(listener)
       return () => updateListeners.delete(listener)
     },
-    getReadyUpdate: async () => null,
+    getUpdateState: async () => ({ kind: 'idle' }),
+    checkForUpdates: async () => ({ kind: 'checking' }),
     restartToUpdate: async () => {},
 
     listBooks: async () => state.books.map((book) => ({ ...book })),

@@ -5,6 +5,7 @@ import { isQuote } from '../lib/quotes'
 import { reviewEntries } from '../lib/reviews'
 import { useView, type View } from '../lib/view'
 import SettingsDialog from './SettingsDialog'
+import UpdateRow from './UpdateRow'
 
 interface Props {
   onAbout: () => void
@@ -328,6 +329,7 @@ export default function Sidebar({
                 <path d="M12 11v6M12 7h.01" />
               </Icon>
             </button>
+            <UpdateRow collapsed />
             <button
               type="button"
               title="Add book (Ctrl+N)"
@@ -353,6 +355,7 @@ export default function Sidebar({
               </Icon>
               About &amp; diagnostics
             </button>
+            <UpdateRow />
             <button type="button" className="btn btn-primary w-full" onClick={onAdd}>
               Add book
             </button>

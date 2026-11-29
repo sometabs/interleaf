@@ -10,8 +10,8 @@ import {
   SEMANTIC_PROGRESS_CHANNEL,
   type SemanticProgress,
   IPC_CHANNELS,
-  UPDATE_READY_CHANNEL,
-  type ReadyUpdate
+  UPDATE_STATE_CHANNEL,
+  type UpdateState
 } from '../shared/api'
 
 // The context bridge rejects a Proxy or class instance with "An object could
@@ -53,11 +53,11 @@ const bridge: InterleafBridge = {
       ipcRenderer.off(SEMANTIC_PROGRESS_CHANNEL, wrapped)
     }
   },
-  onUpdateReady(listener: (update: ReadyUpdate) => void) {
-    const wrapped = (_event: unknown, update: ReadyUpdate): void => listener(update)
-    ipcRenderer.on(UPDATE_READY_CHANNEL, wrapped)
+  onUpdateState(listener: (state: UpdateState) => void) {
+    const wrapped = (_event: unknown, state: UpdateState): void => listener(state)
+    ipcRenderer.on(UPDATE_STATE_CHANNEL, wrapped)
     return () => {
-      ipcRenderer.off(UPDATE_READY_CHANNEL, wrapped)
+      ipcRenderer.off(UPDATE_STATE_CHANNEL, wrapped)
     }
   },
   pathForFile(file: File) {

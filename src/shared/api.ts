@@ -217,17 +217,22 @@ export interface MetadataRefreshResult {
 export const HARVEST_PROGRESS_CHANNEL = 'harvest:progress'
 export const METADATA_REFRESH_PROGRESS_CHANNEL = 'metadata-refresh:progress'
 export const SEMANTIC_PROGRESS_CHANNEL = 'semantic:progress'
-export const UPDATE_READY_CHANNEL = 'update:ready'
+export const UPDATE_STATE_CHANNEL = 'update:state'
 
 export interface ReleaseNoteLine {
   heading: boolean
   text: string
 }
 
-export interface ReadyUpdate {
-  version: string
-  notes: ReleaseNoteLine[]
-}
+export type UpdateState =
+  // A development build: nothing is installed, so nothing can update.
+  | { kind: 'unsupported' }
+  | { kind: 'idle' }
+  | { kind: 'checking' }
+  | { kind: 'current'; checkedAt: number }
+  | { kind: 'downloading'; version: string; percent: number }
+  | { kind: 'ready'; version: string; notes: ReleaseNoteLine[] }
+  | { kind: 'failed'; message: string; detail: string; checkedAt: number }
 
 export interface BookFile {
   bookId: number
@@ -469,8 +474,9 @@ export interface InterleafApi {
 
   getAppDiagnostics(): Promise<AppDiagnostics>
   checkOpenLibrary(): Promise<boolean>
-  // A downloaded update waiting to install, or null.
-  getReadyUpdate(): Promise<ReadyUpdate | null>
+  getUpdateState(): Promise<UpdateState>
+  // Starts a check unless one is running or an update is already on its way.
+  checkForUpdates(): Promise<UpdateState>
   restartToUpdate(): Promise<void>
 
   dataCounts(): Promise<DataCounts>
@@ -490,7 +496,7 @@ export interface InterleafBridge extends InterleafApi {
   onHarvestProgress(listener: (progress: HarvestProgress) => void): () => void
   onMetadataRefreshProgress(listener: (progress: MetadataRefreshProgress) => void): () => void
   onSemanticProgress(listener: (progress: SemanticProgress) => void): () => void
-  onUpdateReady(listener: (update: ReadyUpdate) => void): () => void
+  onUpdateState(listener: (state: UpdateState) => void): () => void
   // A dropped file's path on disk, which the renderer cannot see on its own.
   pathForFile(file: File): string
 }
@@ -559,7 +565,8 @@ export const IPC_CHANNELS = [
   'importHighlights',
   'getAppDiagnostics',
   'checkOpenLibrary',
-  'getReadyUpdate',
+  'getUpdateState',
+  'checkForUpdates',
   'restartToUpdate',
   'dataCounts',
   'deleteAllBooks',

@@ -1,8 +1,9 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import type { AppDiagnostics } from '@shared/api'
+import type { AppDiagnostics, UpdateState } from '@shared/api'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { fail, notify } from '../lib/feedback'
+import { updateSummary, useUpdateState } from '../lib/updates'
 
 interface Props {
   open: boolean
@@ -24,6 +25,7 @@ export default function AboutDialog({ open, onOpenChange }: Props): ReactNode {
   const diagnosticsRequest = useRef<Promise<void> | null>(null)
   const checkInFlight = useRef(false)
   const cachedStatus = useRef<{ available: boolean; checkedAt: number } | null>(null)
+  const update = useUpdateState()
 
   useEffect(() => {
     const update = (): void => setOnline(navigator.onLine)
@@ -105,7 +107,8 @@ export default function AboutDialog({ open, onOpenChange }: Props): ReactNode {
       `Interleaf ${diagnostics.version}`,
       `Database schema: ${diagnostics.schemaVersion}`,
       `Network: ${online ? 'Online' : 'Offline'}`,
-      `Open Library: ${openLibrary}`
+      `Open Library: ${openLibrary}`,
+      `Updates: ${updateSummary(update)}${update.kind === 'failed' ? ` (${update.detail})` : ''}`
     ].join('\n')
 
     try {
@@ -144,7 +147,12 @@ export default function AboutDialog({ open, onOpenChange }: Props): ReactNode {
                 Application
               </h2>
               <div className="overflow-hidden rounded-control border border-hairline">
-                <InfoRow label="Version">{diagnostics?.version ?? 'Loading…'}</InfoRow>
+                <InfoRow label="Version">
+                  <span className="inline-flex items-center gap-3">
+                    <CheckForUpdates />
+                    {diagnostics?.version ?? 'Loading…'}
+                  </span>
+                </InfoRow>
                 <InfoRow label="Data location">
                   <span className="break-all text-right text-[11px]">
                     {diagnostics?.dataDirectory ?? 'Loading…'}
@@ -177,11 +185,7 @@ export default function AboutDialog({ open, onOpenChange }: Props): ReactNode {
               </div>
               {availability.kind === 'result' && (
                 <p className="text-right text-[11px] text-ink-faint">
-                  Checked at{' '}
-                  {new Date(availability.checkedAt).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit'
-                  })}
+                  Checked at {checkedAt(availability.checkedAt)}
                 </p>
               )}
             </section>
@@ -200,6 +204,65 @@ export default function AboutDialog({ open, onOpenChange }: Props): ReactNode {
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  )
+}
+
+function checkedAt(time: number): string {
+  return new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+// A check that never answers still ends, so the button does not stay stuck.
+const CHECK_GIVE_UP_MS = 2 * 60 * 1000
+
+function waitForAnswer(): Promise<UpdateState | null> {
+  return new Promise((resolve) => {
+    let stop = (): void => {}
+    const timer = window.setTimeout(() => finish(null), CHECK_GIVE_UP_MS)
+    function finish(answer: UpdateState | null): void {
+      stop()
+      window.clearTimeout(timer)
+      resolve(answer)
+    }
+    const settle = (state: UpdateState): void => {
+      if (state.kind !== 'checking' && state.kind !== 'idle') finish(state)
+    }
+    stop = window.interleaf.onUpdateState(settle)
+    window.interleaf.checkForUpdates().then(settle, () => finish(null))
+  })
+}
+
+function tell(answer: UpdateState | null): void {
+  if (!answer) return fail('Couldn’t check for updates.')
+  switch (answer.kind) {
+    case 'current':
+      return notify('You’re on the latest version.')
+    case 'downloading':
+      return notify(`Interleaf ${answer.version} is downloading. Progress shows in the sidebar.`)
+    case 'ready':
+      return notify(`Interleaf ${answer.version} is ready. Restart from the sidebar.`)
+    case 'failed':
+      return fail(answer.message)
+    case 'unsupported':
+      return notify('Updates work only in the installed app.')
+  }
+}
+
+function CheckForUpdates(): ReactNode {
+  const [checking, setChecking] = useState(false)
+  return (
+    <button
+      type="button"
+      className="text-[12px] font-normal text-accent hover:underline disabled:text-ink-faint disabled:no-underline"
+      disabled={checking}
+      onClick={async () => {
+        setChecking(true)
+        const answer = await waitForAnswer()
+        setChecking(false)
+        tell(answer)
+      }}
+    >
+      {checking ? 'Checking…' : 'Check for updates'}
+    </button>
   )
 }
 
@@ -226,7 +289,7 @@ function Status({ available, children }: { available: boolean; children: ReactNo
 
 function OpenLibraryStatus({ status }: { status: Availability }): ReactNode {
   if (status.kind === 'checking') return <span aria-live="polite">Checking…</span>
-  if (status.kind === 'offline') return <Status available={false}>Not checked — offline</Status>
+  if (status.kind === 'offline') return <Status available={false}>Not checked, offline</Status>
   if (status.kind === 'result') {
     return (
       <Status available={status.available}>{status.available ? 'Available' : 'Unavailable'}</Status>

@@ -27,7 +27,7 @@ import {
 import { watchForUpdates } from './services/updates'
 import { epubDir, pruneOrphanEpubs } from './services/bookFiles'
 import { storedEpubNames } from './repos/bookFiles'
-import { UPDATE_READY_CHANNEL, type ReadyUpdate } from '../shared/api'
+import { UPDATE_STATE_CHANNEL, type UpdateState } from '../shared/api'
 
 // Must run before anything touches disk.
 app.setPath('userData', resolveUserDataDir(app.getPath('appData'), app.isPackaged))
@@ -135,16 +135,16 @@ app.whenReady().then(() => {
   registerIpcHandlers()
 
   createWindow()
-  if (app.isPackaged) watchForUpdates(autoUpdater, announceUpdate)
+  watchForUpdates(app.isPackaged ? autoUpdater : null, announceUpdate)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
 
-function announceUpdate(update: ReadyUpdate): void {
+function announceUpdate(state: UpdateState): void {
   for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed()) window.webContents.send(UPDATE_READY_CHANNEL, update)
+    if (!window.isDestroyed()) window.webContents.send(UPDATE_STATE_CHANNEL, state)
   }
 }
 
