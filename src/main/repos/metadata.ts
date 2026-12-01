@@ -178,23 +178,23 @@ function identityWords(value: string | null): string[] {
   )
 }
 
-function sameAuthor(left: string | null, right: string | null): boolean {
-  if (!left || !right) return false
-  return identityWords(left).sort().join(' ') === identityWords(right).sort().join(' ')
+interface Identity {
+  author: string | null
+  title: string
+}
+
+function identityOf(book: { title: string; author: string | null }): Identity {
+  return {
+    author: book.author ? identityWords(book.author).sort().join(' ') : null,
+    title: identityWords(book.title).join(' ')
+  }
 }
 
 // Open Library occasionally splits a work and a collection containing it into
 // different Work IDs. Keep this deliberately narrow: a matching author, a
 // whole-title containment, and at least two meaningful words in the shorter
 // title. This avoids treating one-word series titles such as Dune as copies.
-function likelySameBook(
-  left: { title: string; author: string | null },
-  right: { title: string; author: string | null }
-): boolean {
-  if (!sameAuthor(left.author, right.author)) return false
-
-  const leftTitle = identityWords(left.title).join(' ')
-  const rightTitle = identityWords(right.title).join(' ')
+function sameWork(leftTitle: string, rightTitle: string): boolean {
   const shorter = leftTitle.length <= rightTitle.length ? leftTitle : rightTitle
   const longer = shorter === leftTitle ? rightTitle : leftTitle
   const meaningful = shorter.split(' ').filter((word) => word && !TITLE_FILLER.has(word))
@@ -290,11 +290,23 @@ export function scorableCandidates(db: Database): CandidateRow[] {
       languages: parseJsonArray(r.languages)
     }))
 
+  // Titles are compared only between books whose authors match, so group them by author once.
+  const titlesByAuthor = new Map<string, string[]>()
+  function remember({ author, title }: Identity): void {
+    if (author === null) return
+    const titles = titlesByAuthor.get(author)
+    if (titles) titles.push(title)
+    else titlesByAuthor.set(author, [title])
+  }
+  for (const book of excludedBooks) remember(identityOf(book))
+
   const distinct: CandidateRow[] = []
   for (const candidate of candidates) {
-    if (excludedBooks.some((book) => likelySameBook(candidate, book))) continue
-    if (distinct.some((book) => likelySameBook(candidate, book))) continue
+    const identity = identityOf(candidate)
+    const sameAuthor = identity.author === null ? undefined : titlesByAuthor.get(identity.author)
+    if (sameAuthor?.some((title) => sameWork(identity.title, title))) continue
     distinct.push(candidate)
+    remember(identity)
   }
   return distinct
 }

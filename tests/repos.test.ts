@@ -550,6 +550,18 @@ describe('duplicate candidates', () => {
     expect(meta.scorableCandidates(db)).toEqual([])
   })
 
+  it('matches the author however the name is ordered or accented', () => {
+    books.createBook(db, {
+      title: 'The Myth of Sisyphus and Other Essays',
+      author: 'Camus, Albért'
+    })
+    const duplicate = candidate('OL1230601W', 'Albert Camus')
+    duplicate.title = 'The Myth of Sisyphus'
+    meta.upsertCandidates(db, [duplicate])
+
+    expect(meta.scorableCandidates(db)).toEqual([])
+  })
+
   it('does not hide a one-word series title inside a sequel', () => {
     books.createBook(db, { title: 'Dune', author: 'Frank Herbert', olid: 'OL1W' })
     const sequel = candidate('OL2W', 'Frank Herbert')
