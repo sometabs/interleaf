@@ -581,6 +581,222 @@ describe('arranging the bookshelf', () => {
     ])
   })
 
+  describe('moving several books at once', () => {
+    const books = Array.from({ length: 4 }, (_, index) =>
+      makeBook({ id: index + 1, title: `Book ${index + 1}`, author: null })
+    )
+    const dataTransfer = { effectAllowed: 'none', dropEffect: 'none', setData: vi.fn() }
+    const book = (name: string): HTMLElement => screen.getByRole('button', { name })
+    const left = (name: string): string | undefined =>
+      book(name).parentElement?.style.getPropertyValue('--shelf-x')
+    function dropOn(shelf: string, clientX: number): void {
+      const strip = screen.getByRole('list', { name: shelf }).firstElementChild!
+      fireEvent(
+        strip,
+        Object.assign(new MouseEvent('drop', { bubbles: true, clientX }), { dataTransfer })
+      )
+    }
+
+    it('closes the gap when a selected run is dragged up to the next book', async () => {
+      installBridge({
+        books,
+        bookshelf: shelfLayout([{ id: 1, bookIds: [1, 2, 3], positions: { 1: 0, 2: 100, 3: 400 } }])
+      })
+      renderApp(<Library onAdd={() => {}} />)
+      await screen.findByRole('list', { name: 'Shelf 1' })
+
+      fireEvent.click(book('Book 1'), { ctrlKey: true })
+      expect(screen.getByText('1 selected')).toBeTruthy()
+      fireEvent.click(book('Book 2'), { shiftKey: true })
+      expect(screen.getByText('2 selected')).toBeTruthy()
+      expect(book('Book 2').hasAttribute('data-selected')).toBe(true)
+      expect(book('Book 3').hasAttribute('data-selected')).toBe(false)
+
+      fireEvent.dragStart(book('Book 2'), { dataTransfer })
+      expect(book('Book 1').hasAttribute('data-dragging')).toBe(true)
+      dropOn('Shelf 1', 357)
+      await waitFor(() => expect(left('Book 1')).toBe('314px'))
+      expect(left('Book 2')).toBe('357px')
+      expect(left('Book 3')).toBe('400px')
+
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.queryByText('2 selected')).toBeNull()
+      expect(book('Book 1').hasAttribute('data-selected')).toBe(false)
+    })
+
+    it('keeps a selection to one shelf and moves it side by side onto another', async () => {
+      installBridge({
+        books,
+        bookshelf: shelfLayout([
+          { id: 1, bookIds: [1, 2, 3], positions: { 1: 0, 2: 100, 3: 300 } },
+          { id: 2, bookIds: [4], positions: { 4: 0 } }
+        ])
+      })
+      const first = renderApp(<Library onAdd={() => {}} />)
+      await screen.findByRole('list', { name: 'Shelf 2' })
+
+      fireEvent.click(book('Book 4'), { ctrlKey: true })
+      fireEvent.click(book('Book 1'), { ctrlKey: true })
+      fireEvent.click(book('Book 3'), { ctrlKey: true })
+      expect(screen.getByText('2 selected')).toBeTruthy()
+      expect(book('Book 4').hasAttribute('data-selected')).toBe(false)
+
+      fireEvent.dragStart(book('Book 3'), { dataTransfer })
+      dropOn('Shelf 2', 200)
+      await waitFor(() =>
+        expect(shelfTitles(screen.getByRole('list', { name: 'Shelf 2' }))).toEqual([
+          'Book 4',
+          'Book 1',
+          'Book 3'
+        ])
+      )
+      expect(left('Book 1')).toBe('157px')
+      expect(left('Book 3')).toBe('200px')
+
+      first.unmount()
+      renderApp(<Library onAdd={() => {}} />)
+      await screen.findByRole('list', { name: 'Shelf 1' })
+      expect(shelfTitles(screen.getByRole('list', { name: 'Shelf 1' }))).toEqual(['Book 2'])
+      expect(left('Book 3')).toBe('200px')
+    })
+
+    it('never mixes stacked and upright books in one selection', async () => {
+      installBridge({
+        books,
+        bookshelf: shelfLayout([
+          {
+            id: 1,
+            bookIds: [3, 1, 2, 4],
+            positions: { 3: 0, [-1]: 100, 4: 400 },
+            stacks: [{ id: -1, bookIds: [1, 2] }]
+          }
+        ])
+      })
+      renderApp(<Library onAdd={() => {}} />)
+      await screen.findByRole('group', { name: 'Book stack' })
+      const picked = (): string[] =>
+        screen
+          .getAllByRole('button')
+          .filter((button) => button.hasAttribute('data-selected'))
+          .map((button) => button.getAttribute('aria-label')!)
+
+      fireEvent.click(book('Book 3'), { ctrlKey: true })
+      fireEvent.click(book('Book 1'), { ctrlKey: true })
+      expect(picked()).toEqual(['Book 1'])
+      fireEvent.click(book('Book 2'), { ctrlKey: true })
+      expect(picked()).toEqual(['Book 1', 'Book 2'])
+      fireEvent.click(book('Book 4'), { ctrlKey: true })
+      expect(picked()).toEqual(['Book 4'])
+      expect(screen.getByText('1 selected')).toBeTruthy()
+      fireEvent.click(book('Book 2'), { shiftKey: true })
+      expect(picked()).toEqual(['Book 2'])
+
+      fireEvent.click(book('Book 3'), { ctrlKey: true })
+      fireEvent.click(book('Book 4'), { shiftKey: true })
+      expect(picked()).toEqual(['Book 3', 'Book 4'])
+      expect(screen.getByText('2 selected')).toBeTruthy()
+      fireEvent.dragStart(book('Book 3'), { dataTransfer })
+      expect(screen.queryByText('Drop onto stack')).toBeNull()
+    })
+
+    it('moves a fully picked stack onto another stack or along the shelf', async () => {
+      installBridge({
+        books,
+        bookshelf: shelfLayout([
+          {
+            id: 1,
+            bookIds: [1, 2, 3, 4],
+            positions: { [-1]: 0, [-2]: 300, 4: 560 },
+            stacks: [
+              { id: -1, bookIds: [1, 2] },
+              { id: -2, bookIds: [3] }
+            ]
+          }
+        ])
+      })
+      renderApp(<Library onAdd={() => {}} />)
+      const [source, target] = await screen.findAllByRole('group', { name: 'Book stack' })
+
+      fireEvent.click(book('Book 1'), { ctrlKey: true })
+      fireEvent.click(book('Book 2'), { ctrlKey: true })
+      fireEvent.dragStart(book('Book 1'), { dataTransfer })
+      expect(within(source).queryByText('Drop onto stack')).toBeNull()
+      fireEvent.drop(within(target).getByText('Drop onto stack'), { dataTransfer })
+      await waitFor(() => expect(shelfTitles(target)).toEqual(['Book 3', 'Book 1', 'Book 2']))
+      expect(screen.getAllByRole('group', { name: 'Book stack' })).toHaveLength(1)
+
+      fireEvent.click(book('Book 3'), { ctrlKey: true })
+      fireEvent.click(book('Book 2'), { shiftKey: true })
+      expect(screen.getByText('3 selected')).toBeTruthy()
+      fireEvent.dragStart(book('Book 2'), { dataTransfer })
+      dropOn('Shelf 1', 100)
+      await waitFor(() =>
+        expect(target.parentElement?.style.getPropertyValue('--shelf-x')).toBe('100px')
+      )
+      expect(shelfTitles(target)).toEqual(['Book 3', 'Book 1', 'Book 2'])
+    })
+
+    it('lifts books picked inside a stack out as a new stack, apart from upright books', async () => {
+      installBridge({
+        books,
+        bookshelf: shelfLayout([
+          {
+            id: 1,
+            bookIds: [1, 2, 3, 4],
+            positions: { [-1]: 0, 4: 300 },
+            stacks: [{ id: -1, bookIds: [1, 2, 3] }]
+          }
+        ])
+      })
+      renderApp(<Library onAdd={() => {}} />)
+      const stack = await screen.findByRole('group', { name: 'Book stack' })
+
+      fireEvent.click(book('Book 1'), { ctrlKey: true })
+      fireEvent.click(book('Book 3'), { ctrlKey: true })
+      expect(screen.getByText('2 selected')).toBeTruthy()
+      fireEvent.click(book('Book 4'), { ctrlKey: true })
+      expect(screen.getByText('1 selected')).toBeTruthy()
+      expect(book('Book 1').hasAttribute('data-selected')).toBe(false)
+
+      fireEvent.click(book('Book 1'), { ctrlKey: true })
+      fireEvent.click(book('Book 3'), { ctrlKey: true })
+      fireEvent.dragStart(book('Book 3'), { dataTransfer })
+      expect(book('Book 1').hasAttribute('data-dragging')).toBe(true)
+      dropOn('Shelf 1', 400)
+      await waitFor(() => expect(shelfTitles(stack)).toEqual(['Book 2']))
+      const lifted = screen.getAllByRole('group', { name: 'Book stack' })[1]
+      expect(shelfTitles(lifted)).toEqual(['Book 1', 'Book 3'])
+      expect(lifted.parentElement?.style.getPropertyValue('--shelf-x')).toBe('400px')
+    })
+
+    it('adds picked books on top of another stack', async () => {
+      installBridge({
+        books,
+        bookshelf: shelfLayout([
+          {
+            id: 1,
+            bookIds: [1, 2, 3, 4],
+            positions: { [-1]: 0, [-2]: 300 },
+            stacks: [
+              { id: -1, bookIds: [1, 2, 3] },
+              { id: -2, bookIds: [4] }
+            ]
+          }
+        ])
+      })
+      renderApp(<Library onAdd={() => {}} />)
+      const [source, target] = await screen.findAllByRole('group', { name: 'Book stack' })
+
+      fireEvent.click(book('Book 2'), { shiftKey: true })
+      fireEvent.click(book('Book 3'), { shiftKey: true })
+      expect(screen.getByText('2 selected')).toBeTruthy()
+      fireEvent.dragStart(book('Book 2'), { dataTransfer })
+      fireEvent.drop(within(target).getByText('Drop onto stack'), { dataTransfer })
+      await waitFor(() => expect(shelfTitles(target)).toEqual(['Book 4', 'Book 2', 'Book 3']))
+      expect(shelfTitles(source)).toEqual(['Book 1'])
+    })
+  })
+
   it('rejects a drop onto a stack that would exceed the shelf height', async () => {
     const books = Array.from({ length: 4 }, (_, index) =>
       makeBook({ id: index + 1, title: `Book ${index + 1}`, author: null, pageCount: 900 })

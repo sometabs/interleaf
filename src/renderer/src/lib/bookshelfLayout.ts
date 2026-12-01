@@ -134,11 +134,30 @@ export function detachShelfBook(
   }
 }
 
-function packedWidth(slotIds: number[], widths: ReadonlyMap<number, number>): number {
+export function packedWidth(slotIds: number[], widths: ReadonlyMap<number, number>): number {
   return Math.max(
     0,
     slotIds.reduce((total, id) => total + widths.get(id)! + SPINE_GAP, -SPINE_GAP)
   )
+}
+
+export function expandGroup(
+  shelf: Shelf,
+  groupId: number,
+  members: number[],
+  widths: ReadonlyMap<number, number>
+): Shelf {
+  const index = shelf.slotIds.indexOf(groupId)
+  if (index < 0) return shelf
+  const { [groupId]: start, ...positions } = shelf.positions
+  let left = start
+  for (const id of members) {
+    positions[id] = left
+    left += widths.get(id)! + SPINE_GAP
+  }
+  const slotIds = [...shelf.slotIds]
+  slotIds.splice(index, 1, ...members)
+  return { ...shelf, slotIds, positions }
 }
 
 function fitPositions(

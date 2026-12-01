@@ -16,7 +16,9 @@ import {
   arrangeShelves,
   DEFAULT_SHELF_SPAN,
   detachShelfBook,
+  expandGroup,
   nextStackId,
+  packedWidth,
   packShelves,
   STACK_HEIGHT,
   shelfInsertion,
@@ -75,6 +77,11 @@ interface HiddenPlacement {
   stackIndex?: number
 }
 
+// Books picked inside a stack are kept apart from upright books and whole stacks.
+type Selection =
+  | { kind: 'slots'; slotIds: number[]; anchor: number }
+  | { kind: 'stack'; stackId: number; bookIds: number[]; anchor: number }
+
 interface BookMenu {
   bookId: number
   trigger: HTMLButtonElement
@@ -130,6 +137,9 @@ function BookshelfView({
   const [choosingShelf, setChoosingShelf] = useState(false)
   const [span, setSpan] = useState(DEFAULT_SHELF_SPAN)
   const [draggedBookId, setDraggedBookId] = useState<number | null>(null)
+  const [draggedGroup, setDraggedGroup] = useState<number[] | null>(null)
+  const [draggedPick, setDraggedPick] = useState<number[] | null>(null)
+  const [selection, setSelection] = useState<Selection | null>(null)
   const [stackTarget, setStackTarget] = useState<number | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const shelfRef = useRef<HTMLDivElement>(null)
@@ -173,9 +183,35 @@ function BookshelfView({
   }, [savedShelves, sizes])
   const dragLayout = useMemo(() => {
     if (draggedBookId === null || !sizes.has(draggedBookId)) return null
-    const draft = prepareShelfMove(shelves, stacks, draggedBookId, undo?.stackId)
-    return { ...draft, widths: shelfWidths(sizes, draft.placementStacks) }
-  }, [draggedBookId, shelves, stacks, sizes, undo?.stackId])
+    if (draggedGroup) {
+      const removed = new Set(draggedGroup)
+      const placementId = nextStackId(stacks, undo?.stackId)
+      return {
+        rows: shelves.map((shelf) => ({
+          ...shelf,
+          slotIds: shelf.slotIds.filter((id) => !removed.has(id))
+        })),
+        stacks,
+        horizontal: false,
+        removed,
+        group: draggedGroup,
+        placementId,
+        placementStacks: stacks,
+        widths: new Map(widths).set(placementId, packedWidth(draggedGroup, widths))
+      }
+    }
+    const draft = prepareShelfMove(shelves, stacks, draggedPick ?? [draggedBookId], undo?.stackId)
+    return {
+      ...draft,
+      removed: new Set(draft.removedSlot === undefined ? [] : [draft.removedSlot]),
+      group: null,
+      widths: shelfWidths(sizes, draft.placementStacks)
+    }
+  }, [draggedBookId, draggedGroup, draggedPick, shelves, stacks, sizes, widths, undo?.stackId])
+  const selected = useMemo(
+    () => resolveSelection(selection, shelves, stacks),
+    [selection, shelves, stacks]
+  )
   const booksById = useMemo(() => new Map(books.map((book) => [book.id, book])), [books])
   const matchingIds = useMemo(
     () => new Set(matching.map(({ id }) => id).filter((id) => !hiddenIds.has(id))),
@@ -231,7 +267,9 @@ function BookshelfView({
     }
 
     function dismissOnEscape(event: KeyboardEvent): void {
-      if (event.key === 'Escape') hidePreview()
+      if (event.key !== 'Escape') return
+      hidePreview()
+      setSelection(null)
     }
 
     window.addEventListener('scroll', dismissFloatingContent, true)
@@ -298,7 +336,7 @@ function BookshelfView({
     if (draggedBookId === null || !dragLayout || !sizes.has(draggedBookId)) return null
     const destination = {
       ...row,
-      slotIds: row.slotIds.filter((id) => id !== dragLayout.removedSlot)
+      slotIds: row.slotIds.filter((id) => !dragLayout.removed.has(id))
     }
     const strip = event.currentTarget.querySelector('.bookshelf-spines')
     const track = strip?.parentElement
@@ -311,8 +349,8 @@ function BookshelfView({
         ? event.target.closest<HTMLElement>('[data-shelf-slot]')
         : null
     const slotId = Number(slot?.dataset.shelfSlot)
-    // Hovering the source is a no-op. A full destination rejects the drop.
-    if (slotId === draggedBookId) return undefined
+    // Hovering the source is a no-op, except for a group, which can be nudged along its own span.
+    if (!dragLayout.group && slotId === draggedBookId) return undefined
     const bounds = destination.slotIds.includes(slotId) ? slot?.getBoundingClientRect() : undefined
     const neighbor = bounds
       ? { slotId, after: event.clientX >= bounds.left + bounds.width / 2 }
@@ -331,9 +369,11 @@ function BookshelfView({
       outlineX:
         origin - track.getBoundingClientRect().left + insertion.positions[dragLayout.placementId],
       width: dragLayout.widths.get(dragLayout.placementId)!,
-      height: dragLayout.horizontal
-        ? sizes.get(draggedBookId)!.thickness
-        : bookHeight(draggedBookId)
+      height: dragLayout.group
+        ? Math.max(...dragLayout.group.map(bookHeight))
+        : dragLayout.horizontal
+          ? stackHeight(draggedPick ?? [draggedBookId], sizes)
+          : bookHeight(draggedBookId)
     }
   }
 
@@ -372,7 +412,7 @@ function BookshelfView({
 
   function move(shelfId: number, row: ShelfRow, target: ShelfRow): void {
     if (!dragLayout) return
-    const { removedSlot, placementId } = dragLayout
+    const { removed, placementId, group } = dragLayout
 
     if (
       row.positions[placementId] === target.positions[placementId] &&
@@ -383,20 +423,70 @@ function BookshelfView({
     saveRows(
       shelves.map((shelf, index) => {
         if (shelf.id !== shelfId) return dragLayout.rows[index]
-        const before = shelf.slotIds.slice(0, row.start).filter((id) => id !== removedSlot)
+        const before = shelf.slotIds.slice(0, row.start).filter((id) => !removed.has(id))
         const after = shelf.slotIds
           .slice(row.start + row.slotIds.length)
-          .filter((id) => id !== removedSlot)
+          .filter((id) => !removed.has(id))
         const positions = { ...shelf.positions }
         for (const id of target.slotIds) positions[id] = row.origin + target.positions[id]
-        return { ...shelf, slotIds: [...before, ...target.slotIds, ...after], positions }
+        const moved = { ...shelf, slotIds: [...before, ...target.slotIds, ...after], positions }
+        return group ? expandGroup(moved, placementId, group, dragLayout.widths) : moved
       }),
       dragLayout.placementStacks
     )
   }
 
+  // Upright books and stacked books never share a selection.
+  function selectBook(bookId: number, range: boolean): void {
+    const stackId = stackForBook(stacks, bookId)
+    if (stackId !== undefined) {
+      pickFromStack(stackId, stacks.get(stackId)!, bookId, range)
+      return
+    }
+    const shelf = shelves.find((row) => row.slotIds.includes(bookId))
+    if (!shelf) return
+    const current = selected?.shelfId === shelf.id ? selected.slotIds : []
+    const anchor =
+      selection?.kind === 'slots' && current.length ? shelf.slotIds.indexOf(selection.anchor) : -1
+    if (range && anchor >= 0) {
+      const index = shelf.slotIds.indexOf(bookId)
+      setSelection({
+        kind: 'slots',
+        slotIds: shelf.slotIds
+          .slice(Math.min(anchor, index), Math.max(anchor, index) + 1)
+          .filter((id) => !stacks.has(id)),
+        anchor: selection!.anchor
+      })
+      return
+    }
+    const slotIds = current.includes(bookId)
+      ? current.filter((id) => id !== bookId)
+      : [...current, bookId]
+    setSelection(slotIds.length ? { kind: 'slots', slotIds, anchor: bookId } : null)
+  }
+
+  function pickFromStack(stackId: number, members: number[], bookId: number, range: boolean): void {
+    const current = selected?.stackId === stackId ? selected.bookIds : []
+    const anchor =
+      selection?.kind === 'stack' && current.length ? members.indexOf(selection.anchor) : -1
+    if (range && anchor >= 0) {
+      const index = members.indexOf(bookId)
+      setSelection({
+        kind: 'stack',
+        stackId,
+        bookIds: members.slice(Math.min(anchor, index), Math.max(anchor, index) + 1),
+        anchor: selection!.anchor
+      })
+      return
+    }
+    const bookIds = current.includes(bookId)
+      ? current.filter((id) => id !== bookId)
+      : [...current, bookId]
+    setSelection(bookIds.length ? { kind: 'stack', stackId, bookIds, anchor: bookId } : null)
+  }
+
   function moveBookToShelf(book: Book, shelfId: number, shelfName: string): void {
-    const draft = prepareShelfMove(shelves, stacks, book.id, undo?.stackId)
+    const draft = prepareShelfMove(shelves, stacks, [book.id], undo?.stackId)
     saveRows(
       draft.rows.map((shelf) =>
         shelf.id === shelfId ? { ...shelf, slotIds: [...shelf.slotIds, draft.placementId] } : shelf
@@ -410,6 +500,8 @@ function BookshelfView({
   function endDrag(): void {
     hideDropOutline()
     setDraggedBookId(null)
+    setDraggedGroup(null)
+    setDraggedPick(null)
     setStackTarget(null)
   }
 
@@ -466,10 +558,10 @@ function BookshelfView({
   }
 
   function membersAfterDrop(stackId: number): number[] | null {
-    if (draggedBookId === null || !sizes.has(draggedBookId)) return null
+    if (draggedBookId === null || draggedGroup || !sizes.has(draggedBookId)) return null
     const members = dragLayout?.stacks.get(stackId)
     if (!members) return null
-    const next = [...members, draggedBookId]
+    const next = [...members, ...(draggedPick ?? [draggedBookId])]
     return stackHeight(next, sizes) <= STACK_HEIGHT ? next : null
   }
 
@@ -573,6 +665,7 @@ function BookshelfView({
       (book.author ? `${book.title} by ${book.author}` : book.title) +
       (epubIds.has(book.id) ? ', has an EPUB' : '')
     const faceOut = !stacked && faceOutIds.has(book.id)
+    const slotId = stacked ? stackForBook(stacks, book.id)! : book.id
     const style = {
       width,
       height: stacked ? size.thickness : bookHeight(book.id),
@@ -594,12 +687,23 @@ function BookshelfView({
         aria-haspopup="menu"
         aria-expanded={bookMenu?.bookId === book.id}
         data-shelf-book={book.id}
-        data-dragging={draggedBookId === book.id || undefined}
+        data-dragging={
+          draggedBookId === book.id ||
+          draggedGroup?.includes(slotId) ||
+          draggedPick?.includes(book.id) ||
+          undefined
+        }
+        data-selected={
+          (stacked ? selected?.bookIds.includes(book.id) : selected?.has.has(slotId)) || undefined
+        }
         data-search-match={(query && matchingIds.has(book.id)) || undefined}
         data-epub={epubIds.has(book.id) || undefined}
         onMouseEnter={(event) => queuePreview(book.id, event.currentTarget, !faceOut)}
         onMouseLeave={hidePreview}
-        onClick={() => onOpen(book)}
+        onClick={(event) => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey) selectBook(book.id, event.shiftKey)
+          else onOpen(book)
+        }}
         onContextMenu={(event) => {
           event.preventDefault()
           openBookMenu(book.id, event.currentTarget, event.clientX, event.clientY)
@@ -613,10 +717,23 @@ function BookshelfView({
         }}
         onDragStart={(event) => {
           hidePreview()
+          const group =
+            !stacked && selected?.has.has(slotId) && selected.slotIds.length > 1
+              ? selected.slotIds
+              : null
+          const pick =
+            stacked && selected?.stackId === slotId && selected.bookIds.includes(book.id)
+              ? selected.bookIds
+              : null
           const { left } = event.currentTarget.getBoundingClientRect()
-          grabOffset.current = Math.max(0, Math.min(width, (event.clientX || 0) - left))
+          const ahead = group
+            ? packedWidth(group.slice(0, group.indexOf(slotId) + 1), widths) - width
+            : 0
+          grabOffset.current = ahead + Math.max(0, Math.min(width, (event.clientX || 0) - left))
           event.dataTransfer.effectAllowed = 'move'
           event.dataTransfer.setData('text/plain', String(book.id))
+          setDraggedGroup(group)
+          setDraggedPick(pick)
           setDraggedBookId(book.id)
         }}
         onDragEnd={endDrag}
@@ -658,32 +775,34 @@ function BookshelfView({
             style={{ width: widths.get(slotId) }}
           >
             {books.map((book) => renderBook(book, true))}
-            {draggedBookId !== null && !(members.length === 1 && members[0] === draggedBookId) && (
-              <div
-                className="bookshelf-stack-target"
-                data-active={stackTarget === slotId || undefined}
-                data-unavailable={!canStack || undefined}
-                onDragOver={(event) => {
-                  event.stopPropagation()
-                  event.preventDefault()
-                  hideDropOutline()
-                  event.dataTransfer.dropEffect = canStack ? 'move' : 'none'
-                  setStackTarget(canStack ? slotId : null)
-                }}
-                onDragLeave={() => setStackTarget(null)}
-                onDrop={(event) => {
-                  event.stopPropagation()
-                  event.preventDefault()
-                  const next = membersAfterDrop(slotId)
-                  if (next && dragLayout) {
-                    saveRows(dragLayout.rows, new Map(dragLayout.stacks).set(slotId, next))
-                  }
-                  endDrag()
-                }}
-              >
-                {canStack ? 'Drop onto stack' : 'Stack is full'}
-              </div>
-            )}
+            {draggedBookId !== null &&
+              !draggedGroup &&
+              !members.every((id) => (draggedPick ?? [draggedBookId]).includes(id)) && (
+                <div
+                  className="bookshelf-stack-target"
+                  data-active={stackTarget === slotId || undefined}
+                  data-unavailable={!canStack || undefined}
+                  onDragOver={(event) => {
+                    event.stopPropagation()
+                    event.preventDefault()
+                    hideDropOutline()
+                    event.dataTransfer.dropEffect = canStack ? 'move' : 'none'
+                    setStackTarget(canStack ? slotId : null)
+                  }}
+                  onDragLeave={() => setStackTarget(null)}
+                  onDrop={(event) => {
+                    event.stopPropagation()
+                    event.preventDefault()
+                    const next = membersAfterDrop(slotId)
+                    if (next && dragLayout) {
+                      saveRows(dragLayout.rows, new Map(dragLayout.stacks).set(slotId, next))
+                    }
+                    endDrag()
+                  }}
+                >
+                  {canStack ? 'Drop onto stack' : 'Stack is full'}
+                </div>
+              )}
           </div>
         ) : (
           renderBook(books[0])
@@ -726,9 +845,18 @@ function BookshelfView({
           tools
         )}
       <p className="mb-3 text-[13px] text-ink-muted">
-        Drag books to arrange them. Right-click a book for options.
+        Drag books to arrange them, or Ctrl+click several to move them together. Right-click a book
+        for options.
       </p>
-      <div className="bookshelf" ref={shelfRef}>
+      <div
+        className="bookshelf"
+        ref={shelfRef}
+        onClick={(event) => {
+          if (event.target instanceof Element && !event.target.closest('[data-shelf-book]')) {
+            setSelection(null)
+          }
+        }}
+      >
         {shelves.map((shelf, index) => {
           const empty = shelf.slotIds.length === 0
           const defaultName = `Shelf ${index + 1}`
@@ -750,6 +878,11 @@ function BookshelfView({
                     )
                   }
                 />
+                {selected?.shelfId === shelf.id && (
+                  <p role="status" className="mr-auto shrink-0 text-xs text-ink-muted">
+                    {selected.count} selected
+                  </p>
+                )}
                 {shelves.length > 1 && (
                   <div className="flex shrink-0">
                     <button
@@ -1014,10 +1147,41 @@ function BookshelfView({
   )
 }
 
+interface Selected {
+  shelfId: number
+  slotIds: number[]
+  has: Set<number>
+  stackId?: number
+  bookIds: number[]
+  count: number
+}
+
+function resolveSelection(
+  selection: Selection | null,
+  shelves: Shelf[],
+  stacks: ShelfStacks
+): Selected | null {
+  if (!selection) return null
+  if (selection.kind === 'stack') {
+    const { stackId, bookIds: picked } = selection
+    const bookIds = (stacks.get(stackId) ?? []).filter((id) => picked.includes(id))
+    const shelf = shelves.find((row) => row.slotIds.includes(stackId))
+    if (!bookIds.length || !shelf) return null
+    const has = new Set<number>()
+    return { shelfId: shelf.id, slotIds: [], has, stackId, bookIds, count: bookIds.length }
+  }
+  for (const shelf of shelves) {
+    const slotIds = shelf.slotIds.filter((id) => selection.slotIds.includes(id) && !stacks.has(id))
+    if (!slotIds.length) continue
+    return { shelfId: shelf.id, slotIds, has: new Set(slotIds), bookIds: [], count: slotIds.length }
+  }
+  return null
+}
+
 function prepareShelfMove(
   shelves: Shelf[],
   stacks: ShelfStacks,
-  bookId: number,
+  bookIds: number[],
   reservedStackId?: number
 ): {
   rows: Shelf[]
@@ -1027,12 +1191,15 @@ function prepareShelfMove(
   placementId: number
   placementStacks: ShelfStacks
 } {
-  const detached = detachShelfBook(shelves, stacks, bookId)
-  const sourceStackId = stackForBook(stacks, bookId)
+  const detached = bookIds.reduce(
+    (draft, bookId) => detachShelfBook(draft.rows, draft.stacks, bookId),
+    { rows: shelves, stacks }
+  )
+  const sourceStackId = stackForBook(stacks, bookIds[0])
   const removedSlot =
     sourceStackId !== undefined && detached.stacks.has(sourceStackId)
       ? undefined
-      : (sourceStackId ?? bookId)
+      : (sourceStackId ?? bookIds[0])
   const placementId = removedSlot ?? nextStackId(stacks, reservedStackId)
   const horizontal = sourceStackId !== undefined
   return {
@@ -1041,7 +1208,7 @@ function prepareShelfMove(
     removedSlot,
     placementId,
     placementStacks: horizontal
-      ? new Map(detached.stacks).set(placementId, [bookId])
+      ? new Map(detached.stacks).set(placementId, bookIds)
       : detached.stacks
   }
 }

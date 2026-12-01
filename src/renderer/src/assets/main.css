@@ -469,8 +469,18 @@
     outline-offset: 2px;
   }
 
+  .bookshelf-book[data-selected] {
+    z-index: 1;
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  .bookshelf-book[data-selected]:not([data-dragging], .book-spine-horizontal) {
+    transform: translateY(-4px);
+  }
+
   .bookshelf-section[data-epub-only]
-    .bookshelf-book:not([data-epub], :hover, :focus-visible, [data-dragging]) {
+    .bookshelf-book:not([data-epub], :hover, :focus-visible, [data-dragging], [data-selected]) {
     opacity: 0.28;
   }
 
@@ -492,7 +502,13 @@
   }
 
   .bookshelf-section[data-searching]
-    .bookshelf-book:not([data-search-match], :hover, :focus-visible, [data-dragging]) {
+    .bookshelf-book:not(
+      [data-search-match],
+      :hover,
+      :focus-visible,
+      [data-dragging],
+      [data-selected]
+    ) {
     opacity: 0.65;
   }
 
