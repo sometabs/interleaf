@@ -456,6 +456,14 @@
     transition: transform 75ms linear;
   }
 
+  /* Off-screen covers skip layout, which otherwise held every filter keystroke in a large
+     library. The clip margin keeps the cover shadow and hover lift from being cut off. */
+  .library-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 136px auto 300px;
+    overflow-clip-margin: 12px;
+  }
+
   .bookshelf-book {
     position: relative;
     cursor: grab;

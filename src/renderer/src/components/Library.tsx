@@ -244,7 +244,7 @@ function ShelfSection({
             key={book.id}
             type="button"
             onClick={() => onOpen(book)}
-            className="group flex flex-col text-left"
+            className="library-card group flex flex-col text-left"
           >
             <div className="relative transition-transform duration-150 group-hover:-translate-y-1">
               <Cover title={book.title} author={book.author} path={book.coverPath} />
