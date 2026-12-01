@@ -34,10 +34,11 @@ export default function Quotes({ focusId }: { focusId?: number }): ReactNode {
   useUnsavedDraft(() => (draft ?? '').trim() !== '')
 
   const quotes = notes.filter(isQuote)
+  const booksById = new Map(books.map((book) => [book.id, book]))
 
   function quoteBook(quote: Note): (typeof books)[number] | null {
     if (quote.bookId === null) return null
-    return books.find((book) => book.id === quote.bookId) ?? null
+    return booksById.get(quote.bookId) ?? null
   }
 
   function bookTitle(quote: Note): string | null {

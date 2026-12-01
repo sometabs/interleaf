@@ -32,9 +32,11 @@ export default function Notes(): ReactNode {
     navigate({ kind: 'new-note' })
   }
 
+  const titlesById = new Map(books.map((book) => [book.id, book.title]))
+
   function bookTitle(note: Note): string | null {
     if (note.bookId === null) return null
-    return books.find((book) => book.id === note.bookId)?.title ?? null
+    return titlesById.get(note.bookId) ?? null
   }
 
   // In memory rather than through the FTS index, so it answers on the keystroke.
