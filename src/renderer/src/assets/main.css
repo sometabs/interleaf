@@ -379,6 +379,10 @@
     height: calc(var(--shelf-clearance) + var(--shelf-ledge));
     background: radial-gradient(ellipse at 50% 60%, var(--shelf-back) 20%, var(--shelf-back-edge));
     box-shadow: inset 0 7px 14px -7px var(--shelf-recess);
+    /* Off-screen shelves skip style and layout, half the cost of opening a large shelf view.
+       The row height is fixed, so the size it keeps while skipped is exact. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto calc(var(--shelf-clearance) + var(--shelf-ledge));
   }
 
   .bookshelf-row::after {
