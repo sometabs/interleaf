@@ -619,9 +619,15 @@ describe('arranging the bookshelf', () => {
       expect(left('Book 2')).toBe('357px')
       expect(left('Book 3')).toBe('400px')
 
-      fireEvent.keyDown(window, { key: 'Escape' })
+      const escapeReachedApp = vi.fn()
+      window.addEventListener('keydown', escapeReachedApp)
+      fireEvent.keyDown(document.body, { key: 'Escape' })
       expect(screen.queryByText('2 selected')).toBeNull()
       expect(book('Book 1').hasAttribute('data-selected')).toBe(false)
+      expect(escapeReachedApp).not.toHaveBeenCalled()
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expect(escapeReachedApp).toHaveBeenCalledOnce()
+      window.removeEventListener('keydown', escapeReachedApp)
     })
 
     it('keeps a selection to one shelf and moves it side by side onto another', async () => {

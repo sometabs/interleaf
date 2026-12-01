@@ -267,9 +267,7 @@ function BookshelfView({
     }
 
     function dismissOnEscape(event: KeyboardEvent): void {
-      if (event.key !== 'Escape') return
-      hidePreview()
-      setSelection(null)
+      if (event.key === 'Escape') hidePreview()
     }
 
     window.addEventListener('scroll', dismissFloatingContent, true)
@@ -282,6 +280,19 @@ function BookshelfView({
       window.removeEventListener('keydown', dismissOnEscape)
     }
   }, [hidePreview])
+
+  useEffect(() => {
+    if (!selection) return
+    function clearSelection(event: KeyboardEvent): void {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      // Stops the app's own Escape handler on window from also walking back a screen.
+      event.stopPropagation()
+      hidePreview()
+      setSelection(null)
+    }
+    document.addEventListener('keydown', clearSelection)
+    return () => document.removeEventListener('keydown', clearSelection)
+  }, [selection, hidePreview])
 
   useEffect(() => {
     if (!undo) return
