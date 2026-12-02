@@ -1,8 +1,14 @@
-import { nativeImage } from 'electron'
-import { readFile } from 'fs/promises'
+import { app, nativeImage } from 'electron'
+import { readFileSync } from 'fs'
+import { readFile, writeFile } from 'fs/promises'
+import { join } from 'path'
 
 import type { SpineColors } from '../../shared/api'
 import { resolveCoverPath } from './covers'
+
+// Bump when colorsFromBitmap changes, so saved colours are worked out again.
+const CACHE_VERSION = 1
+const HEX = /^#[0-9a-f]{6}$/
 
 interface Color {
   red: number
@@ -94,23 +100,76 @@ function colorsFromBitmap(bitmap: Buffer, width: number): SpineColors | null {
   }
 }
 
+function cacheFile(): string {
+  return join(app.getPath('userData'), 'spine-colors.json')
+}
+
+function isSpineColors(value: unknown): value is SpineColors {
+  const colors = value as SpineColors | null
+  return (
+    typeof colors === 'object' &&
+    colors !== null &&
+    [colors.cover, colors.ink, colors.detail].every((c) => typeof c === 'string' && HEX.test(c))
+  )
+}
+
+// A cover's file name changes whenever its image does, so colours saved under a name stay right.
+let saved: Map<string, SpineColors> | null = null
+
+function savedColors(): Map<string, SpineColors> {
+  if (saved) return saved
+  saved = new Map()
+  try {
+    const raw = JSON.parse(readFileSync(cacheFile(), 'utf8'))
+    if (raw?.version === CACHE_VERSION && raw.colors && typeof raw.colors === 'object') {
+      for (const [path, colors] of Object.entries(raw.colors)) {
+        if (isSpineColors(colors)) saved.set(path, colors)
+      }
+    }
+  } catch {
+    // No file yet, or an unreadable one: the colours are worked out again.
+  }
+  return saved
+}
+
+async function colorsOf(file: string): Promise<SpineColors | null> {
+  try {
+    const image = nativeImage.createFromBuffer(await readFile(file))
+    if (image.isEmpty()) return null
+    const sample = image.resize({ width: 24, height: 32 })
+    return colorsFromBitmap(sample.toBitmap(), sample.getSize().width)
+  } catch {
+    // A missing or unreadable jacket can still use the generated spine.
+    return null
+  }
+}
+
 export async function getSpineColors(coverPaths: string[]): Promise<Record<string, SpineColors>> {
   const result: Record<string, SpineColors> = {}
   if (!Array.isArray(coverPaths)) return result
 
+  const known = savedColors()
+  let added = false
   for (const path of new Set(coverPaths)) {
     if (typeof path !== 'string') continue
     const file = resolveCoverPath(path)
     if (!file) continue
 
+    const colors = known.get(path) ?? (await colorsOf(file))
+    if (!colors) continue
+    result[path] = colors
+    if (!known.has(path)) {
+      known.set(path, colors)
+      added = true
+    }
+  }
+  if (added) {
     try {
-      const image = nativeImage.createFromBuffer(await readFile(file))
-      if (image.isEmpty()) continue
-      const sample = image.resize({ width: 24, height: 32 })
-      const colors = colorsFromBitmap(sample.toBitmap(), sample.getSize().width)
-      if (colors) result[path] = colors
+      // Only covers still in use are written, so replaced and deleted ones drop out.
+      const inUse = Object.fromEntries([...known].filter(([path]) => path in result))
+      await writeFile(cacheFile(), JSON.stringify({ version: CACHE_VERSION, colors: inUse }))
     } catch {
-      // A missing or unreadable jacket can still use the generated spine.
+      // Saving is only a shortcut for the next launch.
     }
   }
   return result
