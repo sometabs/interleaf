@@ -1,5 +1,6 @@
 import type { Database } from 'better-sqlite3'
-import { copyFileSync, mkdirSync, writeFileSync } from 'fs'
+import { mkdirSync } from 'fs'
+import { copyFile, writeFile } from 'fs/promises'
 import { join } from 'path'
 
 import type { Book } from '../../shared/api'
@@ -116,24 +117,16 @@ function safeCoverName(value: string | null): string | null {
   return /^[\w.-]+\.(jpg|jpeg|png|webp)$/i.test(value) ? value : null
 }
 
-function copyCover(name: string, fromDir: string, toDir: string): void {
-  try {
-    mkdirSync(toDir, { recursive: true })
-    copyFileSync(join(fromDir, name), join(toDir, name))
-  } catch {
-    // A page without its jacket still reads.
-  }
-}
-
 // Writes into an existing directory rather than making its own, so it can sit
 // alongside the database in a backup. Returns the number of files written.
-export function writeVault(db: Database, dir: string, coversDir?: string): number {
+export async function writeVault(db: Database, dir: string, coversDir?: string): Promise<number> {
   const booksDir = join(dir, 'books')
   const notesDir = join(dir, LOOSE_DIR)
   mkdirSync(booksDir, { recursive: true })
   mkdirSync(notesDir, { recursive: true })
 
-  let files = 0
+  const pages: [string, string][] = []
+  const covers: string[] = []
   const used = new Set<string>()
 
   const uniqueName = (base: string): string => {
@@ -146,22 +139,30 @@ export function writeVault(db: Database, dir: string, coversDir?: string): numbe
 
   for (const book of books.listBooks(db)) {
     const cover = safeCoverName(book.coverPath)
-    if (cover && coversDir) copyCover(cover, coversDir, join(dir, 'covers'))
+    if (cover) covers.push(cover)
 
     const name = uniqueName(slugify(book.title))
-    writeFileSync(
-      join(booksDir, `${name}.md`),
-      bookMarkdown(book, notes.listNotes(db, book.id)),
-      'utf8'
-    )
-    files++
+    pages.push([join(booksDir, `${name}.md`), bookMarkdown(book, notes.listNotes(db, book.id))])
   }
 
   for (const note of notes.listNotes(db, null)) {
     const name = uniqueName(slugify(note.title || `note-${note.id}`))
-    writeFileSync(join(notesDir, `${name}.md`), noteMarkdown(note), 'utf8')
-    files++
+    pages.push([join(notesDir, `${name}.md`), noteMarkdown(note)])
   }
 
-  return files
+  // Read in one go above, so the export is a single moment; written off the main
+  // thread, so the app stays usable during a large export.
+  if (coversDir && covers.length) {
+    const coversOut = join(dir, 'covers')
+    mkdirSync(coversOut, { recursive: true })
+    for (const name of covers) {
+      try {
+        await copyFile(join(coversDir, name), join(coversOut, name))
+      } catch {
+        // A page without its jacket still reads.
+      }
+    }
+  }
+  for (const [path, text] of pages) await writeFile(path, text, 'utf8')
+  return pages.length
 }

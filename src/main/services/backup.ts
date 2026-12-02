@@ -285,16 +285,16 @@ export async function exportBackup(
   }
 }
 
-export function exportMarkdown(
+export async function exportMarkdown(
   db: Database.Database,
   parent: string,
   coversDir?: string,
   now = new Date()
-): MarkdownExportResult {
+): Promise<MarkdownExportResult> {
   let dir: string | null = null
   try {
     dir = datedFolder(parent, MARKDOWN_EXPORT_DIR, now)
-    return { dir, files: writeVault(db, dir, coversDir) }
+    return { dir, files: await writeVault(db, dir, coversDir) }
   } catch (err) {
     if (dir) rmSync(dir, { recursive: true, force: true })
     throw new BackupError(`The Markdown export could not be written. ${(err as Error).message}`)

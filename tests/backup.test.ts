@@ -125,9 +125,14 @@ describe('writing a backup', () => {
     expect(existsSync(join(dir, 'books'))).toBe(false)
   })
 
-  it('exports Markdown into its own dated folder, with no database', () => {
+  it('exports Markdown into its own dated folder, with no database', async () => {
     const db = seed()
-    const { dir, files } = exportMarkdown(db, parent, undefined, new Date(2026, 10, 20, 14, 30))
+    const { dir, files } = await exportMarkdown(
+      db,
+      parent,
+      undefined,
+      new Date(2026, 10, 20, 14, 30)
+    )
     db.close()
 
     expect(dir).toBe(join(parent, 'interleaf-markdown-2026-11-20-1430'))

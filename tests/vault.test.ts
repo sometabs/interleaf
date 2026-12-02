@@ -51,31 +51,43 @@ describe('frontmatter', () => {
 })
 
 describe('what a vault holds', () => {
-  it('writes one file per book and per loose note', () => {
+  it('writes one file per book and per loose note', async () => {
     books.createBook(db, { title: 'Dune' })
     notes.createNote(db, { title: 'On Reading', bodyMd: 'Some thought' })
 
-    expect(writeVault(db, dir)).toBe(2)
+    expect(await writeVault(db, dir)).toBe(2)
     expect(readdirSync(join(dir, 'books'))).toEqual(['dune.md'])
     expect(readdirSync(join(dir, 'unlinked-notes'))).toEqual(['on-reading.md'])
   })
 
+  it('holds the library as it was when the export started', async () => {
+    const book = books.createBook(db, { title: 'Dune', author: 'Frank Herbert' })
+
+    const writing = writeVault(db, dir)
+    books.updateBook(db, book.id, { author: 'Someone Else' })
+    books.createBook(db, { title: 'Added While Writing' })
+    await writing
+
+    expect(readdirSync(join(dir, 'books'))).toEqual(['dune.md'])
+    expect(readFileSync(join(dir, 'books', 'dune.md'), 'utf8')).toContain('Frank Herbert')
+  })
+
   // Only backups restore; a Markdown export must never look like one.
-  it('writes readable files and never a database', () => {
+  it('writes readable files and never a database', async () => {
     books.createBook(db, { title: 'Dune' })
 
-    writeVault(db, dir)
+    await writeVault(db, dir)
 
     expect(existsSync(join(dir, 'books', 'dune.md'))).toBe(true)
     expect(existsSync(join(dir, 'interleaf.db'))).toBe(false)
   })
 
-  it('keeps the shelf state a reader would want, and none of the plumbing', () => {
+  it('keeps the shelf state a reader would want, and none of the plumbing', async () => {
     const book = books.createBook(db, { title: 'Dune', author: 'Herbert', status: 'read' })
     books.updateBook(db, book.id, { rating: 5, olid: 'OL1W', isbn: '9780441013593' })
     notes.createNote(db, { bookId: book.id, kind: 'review', bodyMd: 'Sprawling. #scifi' })
 
-    writeVault(db, dir)
+    await writeVault(db, dir)
     const text = readFileSync(join(dir, 'books', 'dune.md'), 'utf8')
 
     expect(text).toContain('title: Dune')
@@ -90,7 +102,7 @@ describe('what a vault holds', () => {
     expect(text).not.toContain('isbn:')
   })
 
-  it('dates every passage, which is the one thing a journal cannot infer', () => {
+  it('dates every passage, which is the one thing a journal cannot infer', async () => {
     const book = books.createBook(db, { title: 'Dune' })
     notes.createNote(db, {
       bookId: book.id,
@@ -99,33 +111,33 @@ describe('what a vault holds', () => {
       createdAt: Math.floor(Date.parse('2026-03-01T00:00:00Z') / 1000)
     })
 
-    writeVault(db, dir)
+    await writeVault(db, dir)
 
     expect(readFileSync(join(dir, 'books', 'dune.md'), 'utf8')).toContain('*2026-03-01*')
   })
 
-  it('dates a note that belongs to no book', () => {
+  it('dates a note that belongs to no book', async () => {
     notes.createNote(db, {
       title: 'On Reading',
       bodyMd: 'Some thought',
       createdAt: Math.floor(Date.parse('2025-11-20T00:00:00Z') / 1000)
     })
 
-    writeVault(db, dir)
+    await writeVault(db, dir)
 
     expect(readFileSync(join(dir, 'unlinked-notes', 'on-reading.md'), 'utf8')).toContain(
       'created: 2025-11-20'
     )
   })
 
-  it('embeds the cover, so a Markdown reader shows the jacket', () => {
+  it('embeds the cover, so a Markdown reader shows the jacket', async () => {
     const cache = join(dir, 'cache')
     mkdirSync(cache, { recursive: true })
     writeFileSync(join(cache, 'book-1-99.jpg'), 'JPEGBYTES')
     const book = books.createBook(db, { title: 'Dark Matter' })
     books.updateBook(db, book.id, { coverPath: 'book-1-99.jpg' })
 
-    writeVault(db, dir, cache)
+    await writeVault(db, dir, cache)
 
     expect(readFileSync(join(dir, 'books', 'dark-matter.md'), 'utf8')).toContain(
       '![](../covers/book-1-99.jpg)'
@@ -133,11 +145,11 @@ describe('what a vault holds', () => {
     expect(existsSync(join(dir, 'covers', 'book-1-99.jpg'))).toBe(true)
   })
 
-  it('does not collide when two books share a title', () => {
+  it('does not collide when two books share a title', async () => {
     books.createBook(db, { title: 'Selected Poems', author: 'A' })
     books.createBook(db, { title: 'Selected Poems', author: 'B' })
 
-    writeVault(db, dir)
+    await writeVault(db, dir)
 
     expect(readdirSync(join(dir, 'books')).sort()).toEqual([
       'selected-poems-2.md',
@@ -147,7 +159,7 @@ describe('what a vault holds', () => {
 })
 
 describe('what a book file says', () => {
-  it('carries the reading dates, pages and year, and calls quotes quotes', () => {
+  it('carries the reading dates, pages and year, and calls quotes quotes', async () => {
     const book = books.createBook(db, { title: 'Dune', pageCount: 412, publishedYear: 1965 })
     books.updateBook(db, book.id, {
       startedAt: Math.floor(new Date(2026, 0, 2).getTime() / 1000),
@@ -155,7 +167,7 @@ describe('what a book file says', () => {
     })
     notes.createNote(db, { bookId: book.id, kind: 'highlight', bodyMd: 'Fear is the mind-killer.' })
 
-    writeVault(db, dir)
+    await writeVault(db, dir)
     const text = readFileSync(join(dir, 'books', 'dune.md'), 'utf8')
 
     expect(text).toContain('started: 2026-01-02')
