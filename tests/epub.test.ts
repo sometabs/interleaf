@@ -218,7 +218,7 @@ describe('backing up EPUBs', () => {
       writeFileSync(path, makeEpub())
       await attachEpub(db, store, book.id, path, false)
 
-      const { dir } = exportBackup(db, exports, undefined, store)
+      const { dir } = await exportBackup(db, exports, undefined, store)
       db.close()
       expect(readdirSync(join(dir, 'books'))).toHaveLength(1)
 

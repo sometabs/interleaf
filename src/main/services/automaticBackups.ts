@@ -1,12 +1,14 @@
 import type { Database } from 'better-sqlite3'
 import { randomUUID } from 'crypto'
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { join, resolve } from 'path'
 
 import {
   BackupError,
+  coverNamesIn,
   DB_NAME,
   epubNamesIn,
+  sharedCoverDir,
   sharedEpubDir,
   verifySnapshot,
   writeRecoverySnapshot
@@ -176,22 +178,33 @@ export class AutomaticBackups {
         }
         rmSync(snapshot.dir, { recursive: true, force: true })
       }
-      this.pruneEpubs()
+      this.pruneShared(sharedEpubDir(this.root), this.epubs, epubNamesIn, /\.epub$/)
+      this.pruneShared(
+        sharedCoverDir(this.root),
+        this.covers,
+        coverNamesIn,
+        /\.(jpe?g|png|webp|partial)$/i
+      )
     } catch (err) {
       console.warn('Could not remove old automatic backups.', err)
     }
   }
 
-  // An EPUB stays while any kept snapshot still lists it.
-  private pruneEpubs(): void {
-    const store = sharedEpubDir(this.root)
-    if (!existsSync(store)) return
+  // A shared file stays while any kept snapshot still lists it. A backup folder chosen
+  // inside the app's own data could make the store the live folder, which is never pruned.
+  private pruneShared(
+    store: string,
+    live: string | undefined,
+    namesIn: (snapshot: string) => Set<string>,
+    pattern: RegExp
+  ): void {
+    if (!existsSync(store) || (live && resolve(live) === resolve(store))) return
     const keep = new Set<string>()
     for (const snapshot of listSnapshots(this.root)) {
-      for (const name of epubNamesIn(join(snapshot.dir, DB_NAME))) keep.add(name)
+      for (const name of namesIn(join(snapshot.dir, DB_NAME))) keep.add(name)
     }
     for (const name of readdirSync(store)) {
-      if (name.endsWith('.epub') && !keep.has(name)) rmSync(join(store, name), { force: true })
+      if (pattern.test(name) && !keep.has(name)) rmSync(join(store, name), { force: true })
     }
   }
 

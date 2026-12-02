@@ -60,9 +60,9 @@ function seed(): Database.Database {
 }
 
 describe('writing a backup', () => {
-  it('keeps everything the Markdown vault drops', () => {
+  it('keeps everything the Markdown vault drops', async () => {
     const db = seed()
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     db.close()
 
     const copy = new Database(join(dir, 'interleaf.db'), { readonly: true })
@@ -86,12 +86,12 @@ describe('writing a backup', () => {
     }
   })
 
-  it('includes writes still sitting in the write-ahead log', () => {
+  it('includes writes still sitting in the write-ahead log', async () => {
     const db = seed()
     // No checkpoint: a plain file copy of `live` would be missing this book.
     books.createBook(db, { title: 'Recursion' })
 
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     db.close()
 
     const copy = new Database(join(dir, 'interleaf.db'), { readonly: true })
@@ -100,14 +100,14 @@ describe('writing a backup', () => {
     expect(titles.map((t) => t.title).sort()).toEqual(['Dark Matter', 'Recursion'])
   })
 
-  it('carries the covers, which live outside the database', () => {
+  it('carries the covers, which live outside the database', async () => {
     const cache = join(parent, 'cache')
     mkdirSync(cache, { recursive: true })
     writeFileSync(join(cache, 'book-1-99.jpg'), 'JPEGBYTES')
 
     const db = seed()
     books.updateBook(db, books.listBooks(db)[0].id, { coverPath: 'book-1-99.jpg' })
-    const result = exportBackup(db, parent, cache)
+    const result = await exportBackup(db, parent, cache)
     db.close()
 
     expect(result.covers).toBe(1)
@@ -115,9 +115,9 @@ describe('writing a backup', () => {
   })
 
   // Markdown is its own export; a backup holds only what a restore reads.
-  it('leaves the readable Markdown out of a backup', () => {
+  it('leaves the readable Markdown out of a backup', async () => {
     const db = seed()
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     db.close()
 
     expect(existsSync(join(dir, 'interleaf.db'))).toBe(true)
@@ -136,7 +136,7 @@ describe('writing a backup', () => {
     expect(existsSync(join(dir, 'interleaf.db'))).toBe(false)
   })
 
-  it('leaves the Discover thumbnail cache behind', () => {
+  it('leaves the Discover thumbnail cache behind', async () => {
     const cache = join(parent, 'cache')
     mkdirSync(cache, { recursive: true })
     writeFileSync(join(cache, 'book-1-99.jpg'), 'IN USE')
@@ -145,7 +145,7 @@ describe('writing a backup', () => {
 
     const db = seed()
     books.updateBook(db, books.listBooks(db)[0].id, { coverPath: 'book-1-99.jpg' })
-    const result = exportBackup(db, parent, cache)
+    const result = await exportBackup(db, parent, cache)
     db.close()
 
     expect(result.covers).toBe(1)
@@ -154,12 +154,12 @@ describe('writing a backup', () => {
     expect(existsSync(join(result.dir, 'covers', 'cover-12345.jpg'))).toBe(false)
   })
 
-  it('writes each backup into a new dated folder, keeping the earlier ones', () => {
+  it('writes each backup into a new dated folder, keeping the earlier ones', async () => {
     const db = seed()
     const at = new Date(2026, 10, 20, 14, 30)
-    const first = exportBackup(db, parent, undefined, undefined, at)
+    const first = await exportBackup(db, parent, undefined, undefined, at)
     books.createBook(db, { title: 'Upgrade' })
-    const second = exportBackup(db, parent, undefined, undefined, at)
+    const second = await exportBackup(db, parent, undefined, undefined, at)
     db.close()
 
     expect(first.dir).toBe(join(parent, 'interleaf-backup-2026-11-20-1430'))
@@ -168,13 +168,13 @@ describe('writing a backup', () => {
     expect(existsSync(join(first.dir, 'interleaf.db'))).toBe(true)
   })
 
-  it('leaves no half-written folder when a backup fails', () => {
+  it('leaves no half-written folder when a backup fails', async () => {
     const db = seed()
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     const before = readFileSync(join(dir, 'interleaf.db'))
     db.exec('BEGIN')
     try {
-      expect(() => exportBackup(db, parent)).toThrow(BackupError)
+      await expect(exportBackup(db, parent)).rejects.toThrow(BackupError)
       expect(readFileSync(join(dir, 'interleaf.db'))).toEqual(before)
       expect(readdirSync(parent).filter((name) => name.startsWith('interleaf-backup'))).toEqual([
         dir.split(/[\\/]/).pop()
@@ -185,16 +185,16 @@ describe('writing a backup', () => {
     }
   })
 
-  it('keeps the previous database backup if publishing the new file fails', () => {
+  it('keeps the previous database backup if publishing the new file fails', async () => {
     const db = seed()
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     const before = readFileSync(join(dir, 'interleaf.db'))
     books.createBook(db, { title: 'Only in the current library' })
     vi.mocked(renameSync).mockImplementationOnce(() => {
       throw new Error('File locked')
     })
     try {
-      expect(() => exportBackup(db, parent)).toThrow(/File locked/)
+      await expect(exportBackup(db, parent)).rejects.toThrow(/File locked/)
       expect(readFileSync(join(dir, 'interleaf.db'))).toEqual(before)
       expect(readdirSync(dir).filter((name) => name.startsWith('.pending-'))).toEqual([])
     } finally {
@@ -204,9 +204,9 @@ describe('writing a backup', () => {
 })
 
 describe('finding a backup', () => {
-  it('accepts a dated backup folder', () => {
+  it('accepts a dated backup folder', async () => {
     const db = seed()
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     db.close()
 
     expect(resolveBackupRoot(dir)).toBe(dir)
@@ -229,7 +229,7 @@ describe('finding a backup', () => {
 })
 
 describe('restoring a backup', () => {
-  it('restores named shelves, stack positions, and book display choices without a local profile', () => {
+  it('restores named shelves, stack positions, and book display choices without a local profile', async () => {
     const db = seed()
     const [first] = books.listBooks(db)
     const second = books.createBook(db, { title: 'Solaris' })
@@ -248,7 +248,7 @@ describe('restoring a backup', () => {
       hiddenBookIds: [hidden.id]
     }
     saveBookshelfLayout(db, layout)
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     db.close()
 
     const freshDir = join(parent, 'new-profile')
@@ -263,10 +263,10 @@ describe('restoring a backup', () => {
     }
   })
 
-  it('brings the reader settings to a new machine', () => {
+  it('brings the reader settings to a new machine', async () => {
     const db = seed()
     const look = saveReaderLook(db, { ...DEFAULT_LOOK, theme: 'sepia', size: 140, margin: 60 })
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     db.close()
 
     const freshPath = join(parent, 'new-profile', 'interleaf.db')
@@ -311,9 +311,9 @@ describe('restoring a backup', () => {
     }
   })
 
-  it('keeps the installed database and previous recovery copy if publishing a restore fails', () => {
+  it('keeps the installed database and previous recovery copy if publishing a restore fails', async () => {
     const db = seed()
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     books.createBook(db, { title: 'Not in the backup' })
     db.close()
     const before = readFileSync(live)
@@ -331,9 +331,9 @@ describe('restoring a backup', () => {
     ).toEqual([])
   })
 
-  it('puts the library back, with its ratings and its dates', () => {
+  it('puts the library back, with its ratings and its dates', async () => {
     const db = seed()
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     db.close()
 
     // Whatever is there now is not what the backup holds.
@@ -356,9 +356,9 @@ describe('restoring a backup', () => {
     }
   })
 
-  it('keeps a copy of the library it replaced', () => {
+  it('keeps a copy of the library it replaced', async () => {
     const db = seed()
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     db.close()
 
     const result = restoreBackup(dir, live)
@@ -367,9 +367,9 @@ describe('restoring a backup', () => {
     expect(existsSync(result.replaced as string)).toBe(true)
   })
 
-  it('keeps only the newest copy, not one per restore', () => {
+  it('keeps only the newest copy, not one per restore', async () => {
     const db = seed()
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     db.close()
 
     const first = restoreBackup(dir, live)
@@ -382,9 +382,9 @@ describe('restoring a backup', () => {
     expect(copies).toHaveLength(1)
   })
 
-  it('touches nothing but its own copies', () => {
+  it('touches nothing but its own copies', async () => {
     const db = seed()
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     db.close()
 
     // Whatever else lives in the app folder is not ours to delete.
@@ -413,9 +413,9 @@ describe('restoring a backup', () => {
     expect(() => restoreBackup(stranger, live)).toThrow(/not an Interleaf library/)
   })
 
-  it('refuses a backup from a newer version, rather than downgrading it', () => {
+  it('refuses a backup from a newer version, rather than downgrading it', async () => {
     const db = seed()
-    const { dir } = exportBackup(db, parent)
+    const { dir } = await exportBackup(db, parent)
     db.close()
 
     const newer = new Database(join(dir, 'interleaf.db'))
@@ -454,5 +454,36 @@ describe('restoring a backup', () => {
     expect(() => restoreBackup(oldDir, live)).toThrow()
     expect(readFileSync(live)).toEqual(before)
     expect(readdirSync(join(parent, 'library')).filter((name) => name.endsWith('.bak'))).toEqual([])
+  })
+})
+
+describe('restoring covers', () => {
+  it('copies only the covers the library lacks or holds cut short', async () => {
+    const cache = join(parent, 'cache')
+    mkdirSync(cache, { recursive: true })
+    writeFileSync(join(cache, 'book-1-1.jpg'), 'FIRST')
+    writeFileSync(join(cache, 'book-2-2.jpg'), 'SECOND')
+    writeFileSync(join(cache, 'book-3-3.jpg'), 'THIRD')
+    const db = seed()
+    books.updateBook(db, books.listBooks(db)[0].id, { coverPath: 'book-1-1.jpg' })
+    books.updateBook(db, books.createBook(db, { title: 'Recursion' }).id, {
+      coverPath: 'book-2-2.jpg'
+    })
+    books.updateBook(db, books.createBook(db, { title: 'Upgrade' }).id, {
+      coverPath: 'book-3-3.jpg'
+    })
+    const { dir } = await exportBackup(db, parent, cache)
+    db.close()
+
+    const covers = join(parent, 'library', 'covers')
+    mkdirSync(covers)
+    writeFileSync(join(covers, 'book-1-1.jpg'), 'FIRSX')
+    writeFileSync(join(covers, 'book-2-2.jpg'), 'SEC')
+    const result = restoreBackup(dir, live, covers, { preservePrevious: false })
+
+    expect(result.covers).toBe(3)
+    expect(readFileSync(join(covers, 'book-1-1.jpg'), 'utf8')).toBe('FIRSX')
+    expect(readFileSync(join(covers, 'book-2-2.jpg'), 'utf8')).toBe('SECOND')
+    expect(readFileSync(join(covers, 'book-3-3.jpg'), 'utf8')).toBe('THIRD')
   })
 })

@@ -155,8 +155,8 @@ describe('automatic backups', () => {
     backups.schedule()
     vi.advanceTimersByTime(1)
     const snapshot = latestRecoverySnapshot(root)!.dir
-    expect(readdirSync(snapshot).sort()).toEqual(['.verified', 'covers', DB_NAME].sort())
-    expect(readdirSync(join(snapshot, 'covers'))).toEqual(['book-1.jpg'])
+    expect(readdirSync(snapshot).sort()).toEqual(['.verified', DB_NAME].sort())
+    expect(readdirSync(join(root, 'covers'))).toEqual(['book-1.jpg'])
     const copy = createDatabase(join(snapshot, DB_NAME))
     try {
       expect(listBooks(copy)[0]).toMatchObject({ title: 'Solaris', rating: 5 })
@@ -295,5 +295,77 @@ describe('EPUBs in automatic backups', () => {
     })
 
     expect(readFileSync(join(fresh, 'books', `${sha}.epub`), 'utf8')).toBe('epub Grey Channel')
+  })
+})
+
+describe('covers in automatic backups', () => {
+  function addCover(title: string, name: string, bytes: string): void {
+    const book = createBook(db, { title })
+    updateBook(db, book.id, { coverPath: name })
+    writeFileSync(join(covers, name), bytes)
+  }
+
+  function snapshotNames(): string[] {
+    return readdirSync(root).filter((name) => name.startsWith('snapshot-'))
+  }
+
+  it('keeps one shared copy of each cover, copies only new ones and clears cut-short copies', () => {
+    addCover('The Glass Orchard', 'book-1-10.jpg', 'orchard')
+    backups.backupNow()
+    writeFileSync(join(root, 'covers', 'book-1-10.jpg'), 'ORCHARD')
+    writeFileSync(join(root, 'covers', '.book-9-90.jpg.partial'), 'cut sh')
+    addCover('Low Tide', 'book-3-30.jpg', 'tide')
+    vi.advanceTimersByTime(1)
+    backups.backupNow()
+
+    const shared = join(root, 'covers')
+    expect(readdirSync(shared).sort()).toEqual(['book-1-10.jpg', 'book-3-30.jpg'])
+    expect(readFileSync(join(shared, 'book-1-10.jpg'), 'utf8')).toBe('ORCHARD')
+    expect(readFileSync(join(shared, 'book-3-30.jpg'), 'utf8')).toBe('tide')
+    expect(snapshotNames()).toHaveLength(2)
+    for (const name of snapshotNames()) expect(existsSync(join(root, name, 'covers'))).toBe(false)
+  })
+
+  it('drops a cover once no kept snapshot lists it', () => {
+    addCover('Grey Channel', 'book-1-40.jpg', 'grey')
+    backups.backupNow()
+
+    db.prepare('UPDATE book SET cover_path = NULL').run()
+    for (let i = 0; i < 3; i++) {
+      createBook(db, { title: `Later ${i}` })
+      vi.advanceTimersByTime(1)
+      backups.backupNow()
+    }
+
+    expect(readdirSync(join(root, 'covers'))).toEqual([])
+  })
+
+  it('never prunes the library covers when the backup folder holds them', () => {
+    backups.stop()
+    const own = join(root, 'covers')
+    mkdirSync(own, { recursive: true })
+    writeFileSync(join(own, 'cover-44.jpg'), 'Discover thumbnail')
+    backups = new AutomaticBackups(root, own)
+    backups.start(db)
+    for (let i = 0; i < 4; i++) {
+      createBook(db, { title: `Book ${i}` })
+      vi.advanceTimersByTime(1)
+      backups.backupNow()
+    }
+
+    expect(readFileSync(join(own, 'cover-44.jpg'), 'utf8')).toBe('Discover thumbnail')
+  })
+
+  it('brings the covers back when a snapshot is restored', () => {
+    addCover('Hollow Bells', 'book-1-50.jpg', 'bells')
+    backups.backupNow()
+    const snapshot = latestRecoverySnapshot(root)!
+    db.close()
+
+    const fresh = join(directory, 'fresh')
+    mkdirSync(fresh)
+    restoreBackup(snapshot.dir, join(fresh, DB_NAME), join(fresh, 'covers'))
+
+    expect(readFileSync(join(fresh, 'covers', 'book-1-50.jpg'), 'utf8')).toBe('bells')
   })
 })

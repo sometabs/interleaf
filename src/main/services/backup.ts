@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3'
 import { randomUUID } from 'crypto'
+import { copyFile } from 'fs/promises'
 import {
   copyFileSync,
   existsSync,
@@ -21,6 +22,7 @@ export const DB_NAME = 'interleaf.db'
 const COVERS_DIR = 'covers'
 const EPUB_DIR = 'books'
 const SIDECARS = ['-wal', '-shm', '-journal']
+const PARTIAL = '.partial'
 
 // An AppImage runs from a temporary mount, and the path Electron would relaunch
 // is gone by the time the replacement process reaches it.
@@ -75,28 +77,47 @@ function safeCoverName(name: string): boolean {
   return /^[\w.-]+\.(jpg|jpeg|png|webp)$/i.test(name)
 }
 
+// Cover names carry the image's id or hash, so a same-named file of the same size is
+// the same picture; a different size means a copy was cut short.
+function sameFile(a: string, b: string): boolean {
+  try {
+    return statSync(a).size === statSync(b).size
+  } catch {
+    return false
+  }
+}
+
 // `keep` is the set of jackets books point at. Without it a backup carries the
 // whole Discover thumbnail cache, which is megabytes of other people's books.
 function copyCovers(
   fromDir: string | undefined,
   toDir: string,
   keep?: ReadonlySet<string>,
-  strict = false
+  strict = false,
+  shared = false
 ): number {
   if (!fromDir || !isDir(fromDir, strict)) return 0
-  mkdirSync(toDir, { recursive: true })
   const sameDirectory = resolve(fromDir) === resolve(toDir)
+  const present = new Set(shared && isDir(toDir, false) ? readdirSync(toDir) : [])
 
   let copied = 0
+  let made = false
   for (const name of readdirSync(fromDir)) {
     if (!safeCoverName(name)) continue
     if (keep && !keep.has(name)) continue
-    if (sameDirectory) {
+    if (sameDirectory || present.has(name)) {
       copied++
       continue
     }
     try {
-      copyFileSync(join(fromDir, name), join(toDir, name))
+      if (!made) mkdirSync(toDir, { recursive: true })
+      made = true
+      if (shared) {
+        // A shared cover is never copied again, so it lands under its name only once whole.
+        const partial = join(toDir, `.${name}${PARTIAL}`)
+        copyFileSync(join(fromDir, name), partial)
+        renameSync(partial, join(toDir, name))
+      } else copyFileSync(join(fromDir, name), join(toDir, name))
       copied++
     } catch (err) {
       if (strict) throw err
@@ -132,7 +153,7 @@ function writeDatabaseSnapshot(db: Database.Database, target: string): void {
   db.prepare('VACUUM INTO ?').run(target)
 }
 
-// EPUBs go into a `books` folder beside the snapshots, shared by all of them: the files
+// Covers and EPUBs go into folders beside the snapshots, shared by all of them: the files
 // never change, so three snapshots need not hold three copies.
 export function writeRecoverySnapshot(
   db: Database.Database,
@@ -142,8 +163,8 @@ export function writeRecoverySnapshot(
 ): void {
   const target = join(dir, DB_NAME)
   writeDatabaseSnapshot(db, target)
-  copyCovers(coversDir, join(dir, COVERS_DIR), referencedCovers(db), true)
-  copyEpubs(epubDir, join(dirname(dir), EPUB_DIR), referencedEpubs(db))
+  copyCovers(coversDir, sharedCoverDir(dirname(dir)), referencedCovers(db), true, true)
+  copyEpubs(epubDir, sharedEpubDir(dirname(dir)), referencedEpubs(db))
   verifySnapshot(target)
 }
 
@@ -151,7 +172,11 @@ export function sharedEpubDir(snapshotsRoot: string): string {
   return join(snapshotsRoot, EPUB_DIR)
 }
 
-export function epubNamesIn(snapshot: string): Set<string> {
+export function sharedCoverDir(snapshotsRoot: string): string {
+  return join(snapshotsRoot, COVERS_DIR)
+}
+
+function namesIn(snapshot: string, read: (db: Database.Database) => Set<string>): Set<string> {
   let db: Database.Database
   try {
     db = new Database(snapshot, { readonly: true, fileMustExist: true })
@@ -159,13 +184,21 @@ export function epubNamesIn(snapshot: string): Set<string> {
     return new Set()
   }
   try {
-    return referencedEpubs(db)
+    return read(db)
   } catch {
-    // Written before EPUBs existed.
+    // Written before the table existed.
     return new Set()
   } finally {
     db.close()
   }
+}
+
+export function epubNamesIn(snapshot: string): Set<string> {
+  return namesIn(snapshot, referencedEpubs)
+}
+
+export function coverNamesIn(snapshot: string): Set<string> {
+  return namesIn(snapshot, referencedCovers)
 }
 
 function stamp(now: Date): string {
@@ -197,13 +230,23 @@ function counts(db: Database.Database): { books: number; notes: number } {
   }
 }
 
-export function exportBackup(
+function namesToCopy(
+  fromDir: string | undefined,
+  keep: ReadonlySet<string>,
+  valid: (name: string) => boolean
+): string[] {
+  if (!fromDir || !isDir(fromDir, false)) return []
+  return readdirSync(fromDir).filter((name) => valid(name) && keep.has(name))
+}
+
+// Files are copied off the main thread, so the app stays usable while a large library is written.
+export async function exportBackup(
   db: Database.Database,
   parent: string,
   coversDir?: string,
   epubDir?: string,
   now = new Date()
-): BackupResult {
+): Promise<BackupResult> {
   let dir: string | null = null
   try {
     dir = datedFolder(parent, BACKUP_DIR, now)
@@ -211,11 +254,28 @@ export function exportBackup(
     try {
       const target = join(pendingDir, DB_NAME)
       writeDatabaseSnapshot(db, target)
-      const covers = copyCovers(coversDir, join(dir, COVERS_DIR), referencedCovers(db))
-      const epubs = copyEpubs(epubDir, join(dir, EPUB_DIR), referencedEpubs(db))
+      const totals = counts(db)
+      const coverNames = namesToCopy(coversDir, referencedCovers(db), safeCoverName)
+      const epubNames = namesToCopy(epubDir, referencedEpubs(db), (name) =>
+        /^[0-9a-f]{64}\.epub$/.test(name)
+      )
+
+      let covers = 0
+      if (coverNames.length) mkdirSync(join(dir, COVERS_DIR))
+      for (const name of coverNames) {
+        try {
+          await copyFile(join(coversDir!, name), join(dir, COVERS_DIR, name))
+          covers++
+        } catch {
+          // One unreadable jacket is not worth failing a backup over.
+        }
+      }
+      if (epubNames.length) mkdirSync(join(dir, EPUB_DIR))
+      for (const name of epubNames) await copyFile(join(epubDir!, name), join(dir, EPUB_DIR, name))
+
       // The database lands last, so a folder holding one is a finished backup.
       renameSync(target, join(dir, DB_NAME))
-      return { dir, ...counts(db), covers, epubs }
+      return { dir, ...totals, covers, epubs: epubNames.length }
     } finally {
       rmSync(pendingDir, { recursive: true, force: true })
     }
@@ -379,7 +439,14 @@ export function restoreBackup(
     const destination = coversDir ?? join(root, COVERS_DIR)
     let covers: number
     try {
-      covers = copyCovers(join(root, COVERS_DIR), stagedCovers, referencedCovers(snapshot), true)
+      // A manual backup holds its own covers; automatic snapshots share the folder beside them.
+      const ownCovers = join(root, COVERS_DIR)
+      const coverSource = isDir(ownCovers, false) ? ownCovers : sharedCoverDir(dirname(root))
+      const wanted = referencedCovers(snapshot)
+      const missing = new Set(
+        [...wanted].filter((name) => !sameFile(join(coverSource, name), join(destination, name)))
+      )
+      covers = copyCovers(coverSource, stagedCovers, missing, true) + (wanted.size - missing.size)
       if (options.epubDir) {
         // A manual backup holds its own EPUBs; automatic snapshots share the folder beside them.
         const own = join(root, EPUB_DIR)
@@ -413,7 +480,7 @@ export function restoreBackup(
         mkdirSync(destination, { recursive: true })
         const previousDir = join(pendingDir, 'original-covers')
         mkdirSync(previousDir)
-        for (const name of readdirSync(stagedCovers)) {
+        for (const name of existsSync(stagedCovers) ? readdirSync(stagedCovers) : []) {
           const path = join(destination, name)
           const previous = existsSync(path) ? join(previousDir, name) : undefined
           if (previous) copyFileSync(path, previous)

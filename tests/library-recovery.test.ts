@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -97,15 +98,15 @@ function snapshotTitles(): string[] {
     copy.close()
   }
 }
-function makeExport(): string {
+async function makeExport(cover = 'book-1.jpg'): Promise<string> {
   const source = createDatabase(':memory:')
   try {
     const book = createBook(source, { title: 'From export' })
-    updateBook(source, book.id, { coverPath: 'book-1.jpg' })
+    updateBook(source, book.id, { coverPath: cover })
     const jackets = join(dir, 'export-covers')
     mkdirSync(jackets, { recursive: true })
-    writeFileSync(join(jackets, 'book-1.jpg'), 'export jacket')
-    return exportBackup(source, dir, jackets).dir
+    writeFileSync(join(jackets, cover), 'export jacket')
+    return (await exportBackup(source, dir, jackets)).dir
   } finally {
     source.close()
   }
@@ -127,7 +128,7 @@ describe('library backup integration', () => {
     expect(snapshotTitles()).toEqual(['Added after the last backup', 'Current library'])
     vi.advanceTimersByTime(BACKUP_INTERVAL)
     expect(snapshotTitles()).toEqual([])
-    expect(readdirSync(root)).toHaveLength(3)
+    expect(readdirSync(root).filter((name) => name.startsWith('snapshot-'))).toHaveLength(3)
   })
 
   it('deletes nothing when the backup before a bulk delete fails', async () => {
@@ -158,14 +159,15 @@ describe('library backup integration', () => {
 
   it('backs up the restored library and its covers, keeping the previous copy', async () => {
     await saveCurrent()
-    const source = makeExport()
+    const source = await makeExport('book-1-77.jpg')
     const result = restoreLibrary(source)
     expect(listBooks(getDb())[0].title).toBe('From export')
     expect(snapshotTitles()).toEqual(['From export'])
-    expect(readdirSync(root)).toHaveLength(2)
+    expect(readdirSync(root).filter((name) => name.startsWith('snapshot-'))).toHaveLength(2)
     const latest = latestRecoverySnapshot(root)!
     expect(result.replaced).toBeNull()
-    expect(readFileSync(join(latest.dir, 'covers', 'book-1.jpg'), 'utf8')).toBe('export jacket')
+    expect(existsSync(join(latest.dir, 'covers'))).toBe(false)
+    expect(readFileSync(join(root, 'covers', 'book-1-77.jpg'), 'utf8')).toBe('export jacket')
     expect(verifySnapshot(join(source, DB_NAME)).books).toBe(1)
   })
 
@@ -183,7 +185,7 @@ describe('library backup integration', () => {
 
   it('restores the original cover and database if replacing the live file fails', async () => {
     await saveCurrent()
-    const source = makeExport()
+    const source = await makeExport()
     const live = getDbPath()
     const rename = vi.mocked(renameSync).getMockImplementation()!
     vi.mocked(renameSync).mockImplementation((from, to) => {
@@ -197,7 +199,7 @@ describe('library backup integration', () => {
 
   it('keeps the previous recovery copy if refreshing it after a restore fails, then retries', async () => {
     await saveCurrent()
-    const source = makeExport()
+    const source = await makeExport()
     const rename = vi.mocked(renameSync).getMockImplementation()!
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.mocked(renameSync).mockImplementation((from, to) => {
@@ -210,7 +212,7 @@ describe('library backup integration', () => {
     vi.mocked(renameSync).mockImplementation(rename)
     vi.advanceTimersByTime(5 * 60 * 1000)
     expect(snapshotTitles()).toEqual(['From export'])
-    expect(readdirSync(root)).toHaveLength(2)
+    expect(readdirSync(root).filter((name) => name.startsWith('snapshot-'))).toHaveLength(2)
   })
 
   it('offers startup recovery for corruption and keeps the damaged bytes', async () => {
@@ -311,7 +313,7 @@ describe('restoring keeps the library it replaces', () => {
 
   it('saves the current library as an automatic backup before replacing it', async () => {
     await saveCurrent()
-    const source = makeExport()
+    const source = await makeExport()
 
     restoreLibrary(source)
 
@@ -323,7 +325,7 @@ describe('restoring keeps the library it replaces', () => {
     await saveCurrent()
     // Not yet in any automatic backup, so the restore has to save it first.
     await invoke('createBook', { title: 'Unsaved change' })
-    const source = makeExport()
+    const source = await makeExport()
     const rename = vi.mocked(renameSync).getMockImplementation()!
     vi.mocked(renameSync).mockImplementation((from, to) => {
       if (String(to).endsWith('.verified')) throw new Error('Disk full')
