@@ -107,13 +107,17 @@ export default function ReadingQueue(): ReactNode {
     if (!motionEnabled) return
     const slides: Animation[] = []
 
+    // Every position is read before any slide starts: starting one forces a fresh layout
+    // for the next read, which froze long queues for seconds per drag step.
+    const moved: [HTMLElement, number][] = []
     for (const [id, row] of rowRefs.current) {
       const first = firstRects.get(id)
       if (!first) continue
-
       const offsetY = first.top - row.getBoundingClientRect().top
-      if (Math.abs(offsetY) < 1) continue
+      if (Math.abs(offsetY) >= 1) moved.push([row, offsetY])
+    }
 
+    for (const [row, offsetY] of moved) {
       const slide = row.animate?.(
         [{ transform: `translateY(${offsetY}px)` }, { transform: 'none' }],
         {

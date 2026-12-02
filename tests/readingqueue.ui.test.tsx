@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import ReadingQueue from '../src/renderer/src/components/ReadingQueue'
 import { installBridge, makeBook, renderApp } from './helpers/render'
@@ -84,6 +84,47 @@ describe('Reading queue', () => {
         expect.stringContaining('The Left Hand of Darkness')
       ])
     })
+  })
+
+  it('slides the rows a drag moves, measuring them all before any slide starts', async () => {
+    installBridge({ books: queueBooks() })
+    renderApp(<ReadingQueue />, { kind: 'queue' })
+    const rows = within(await screen.findByLabelText('Want-to-read order')).getAllByRole('article')
+
+    const calls: string[] = []
+    const slides: number[] = []
+    const rowTop = (row: Element): number =>
+      [...document.querySelectorAll('article')].indexOf(row as HTMLElement) * 50
+    const measure = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        calls.push('measure')
+        return { top: rowTop(this), height: 40 } as DOMRect
+      })
+    HTMLElement.prototype.animate = function (keyframes: Keyframe[]) {
+      calls.push('slide')
+      slides.push(Number(/-?\d+/.exec(String(keyframes[0].transform))?.[0]))
+      return { cancel: () => {} } as Animation
+    }
+    try {
+      const transferred = new Map<string, string>()
+      const dataTransfer = {
+        effectAllowed: 'none',
+        dropEffect: 'none',
+        setData: (type: string, value: string) => transferred.set(type, value),
+        getData: (type: string) => transferred.get(type) ?? ''
+      }
+      fireEvent.dragStart(rows[0], { dataTransfer })
+      // jsdom drops clientY, so Dune lands just above the row it is dragged over.
+      fireEvent.dragOver(rows[2], { dataTransfer })
+
+      await waitFor(() => expect(slides).toHaveLength(2))
+      expect(slides.sort((a, b) => a - b)).toEqual([-50, 50])
+      expect(calls.lastIndexOf('measure')).toBeLessThan(calls.indexOf('slide'))
+    } finally {
+      measure.mockRestore()
+      delete (HTMLElement.prototype as Partial<HTMLElement>).animate
+    }
   })
 
   it('explains an empty Want to read list', async () => {
