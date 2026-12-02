@@ -24,6 +24,7 @@ interface Props {
   searchLabel?: string
   active?: boolean
   align?: 'start' | 'end'
+  wide?: boolean
 }
 
 const rowClass =
@@ -36,7 +37,8 @@ export default function FilterPicker({
   onChange,
   searchLabel,
   active = false,
-  align = 'start'
+  align = 'start',
+  wide = false
 }: Props): ReactNode {
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState<CSSProperties>({})
@@ -102,7 +104,7 @@ export default function FilterPicker({
           ref={trigger}
           type="button"
           aria-label={value === undefined ? label : `${label}, ${display}`}
-          className={`btn btn-outline min-w-0 max-w-56 justify-between gap-2 px-2.5 py-1.5 text-[13px] ${
+          className={`btn btn-outline min-w-0 justify-between gap-2 px-2.5 py-1.5 text-[13px] ${wide ? 'w-full' : 'max-w-56'} ${
             active ? 'border-accent/40 bg-accent-soft text-accent' : 'text-ink-muted'
           }`}
         >

@@ -32,14 +32,43 @@ function plan(overrides: Partial<HighlightImportPlan['books'][number]> = {}): Hi
   }
 }
 
-function bridge(overrides = {}): Record<string, ReturnType<typeof vi.fn>> {
+function bridge(
+  overrides = {},
+  books = [SHELLEY, MEDITATIONS]
+): Record<string, ReturnType<typeof vi.fn>> {
   const spies = {
     readHighlightExport: vi.fn(async () => plan()),
     importHighlights: vi.fn(async () => ({ imported: 2, skipped: 0, books: 1 }))
   }
   const merged = { ...spies, ...overrides }
-  installBridge({ books: [SHELLEY, MEDITATIONS] }, merged)
+  installBridge({ books }, merged)
   return merged
+}
+
+function kindlePlan(...books: [title: string, author: string | null][]): HighlightImportPlan {
+  return {
+    filePath: 'D:/documents/My Clippings.txt',
+    source: 'kindle',
+    books: books.map(([sourceTitle, sourceAuthor], index) => ({
+      sourceKey: `kindle-${index}`,
+      sourceTitle,
+      sourceAuthor,
+      bookId: null,
+      newHighlights: 2,
+      knownHighlights: 0,
+      samples: ['A passage.']
+    }))
+  }
+}
+
+// The picker's button names its row and the book chosen for it.
+async function choose(
+  user: ReturnType<typeof userEvent.setup>,
+  row: string,
+  book: RegExp
+): Promise<void> {
+  await user.click(await screen.findByRole('button', { name: new RegExp(`^Book for ${row},`) }))
+  await user.click(await screen.findByRole('option', { name: book }))
 }
 
 describe('starting an import from Data', () => {
@@ -83,6 +112,19 @@ describe('starting an import from Data', () => {
     expect(steps.closest('details')?.open).toBe(true)
     expect(screen.getByText(/Browse annotations/)).toBeTruthy()
     expect(screen.getByText(/My Clippings\.txt/)).toBeTruthy()
+  })
+
+  it('still asks when the only matches are suggestions', async () => {
+    const spies = bridge({
+      readHighlightExport: vi.fn(async () => kindlePlan(['Frankenstein', 'Mary Shelley']))
+    })
+    renderApp(<App />, { kind: 'data' })
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Choose file' }))
+
+    expect(await screen.findByRole('heading', { name: 'Import highlights' })).toBeTruthy()
+    expect(spies.importHighlights).not.toHaveBeenCalled()
   })
 
   it('does nothing when the file picker is cancelled', async () => {
@@ -137,10 +179,68 @@ describe('the matching screen', () => {
 
     expect(await screen.findByText("The Clockmaker's Map: A Field Guide")).toBeTruthy()
     expect(screen.getByText('Mira Vale, Jon Bell')).toBeTruthy()
-    const select = screen.getByLabelText(
-      "Book for The Clockmaker's Map: A Field Guide"
-    ) as HTMLSelectElement
-    expect(select.value).toBe('')
+    expect(
+      screen.getByRole('button', {
+        name: "Book for The Clockmaker's Map: A Field Guide, Skip this one"
+      })
+    ).toBeTruthy()
+    expect(screen.queryByText('Suggested')).toBeNull()
+  })
+
+  it('suggests the library book with the same title and author', async () => {
+    const spies = bridge()
+    const kindle = kindlePlan(['FRANKENSTEIN', 'Shelley, Mary'])
+    renderApp(<HighlightImport plan={kindle} />, { kind: 'import', plan: kindle })
+    const user = userEvent.setup()
+
+    expect(
+      await screen.findByRole('button', { name: 'Book for FRANKENSTEIN, Frankenstein' })
+    ).toBeTruthy()
+    expect(screen.getByText('Suggested')).toBeTruthy()
+    expect(screen.getByText(/1 of 1 matched by the same title and author/)).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Import highlights' }))
+    await waitFor(() =>
+      expect(spies.importHighlights).toHaveBeenCalledWith('D:/documents/My Clippings.txt', [
+        { sourceKey: 'kindle-0', bookId: 1 }
+      ])
+    )
+  })
+
+  it('suggests nothing for a near match or a title two library books share', async () => {
+    bridge({}, [
+      SHELLEY,
+      MEDITATIONS,
+      makeBook({ id: 3, title: 'Dracula', author: 'Bram Stoker' }),
+      makeBook({ id: 4, title: 'Dracula', author: 'Bram Stoker' })
+    ])
+    const kindle = kindlePlan(
+      ['Frankenstein: or, The Modern Prometheus', 'Mary Shelley'],
+      ['Meditations', 'Aurelius'],
+      ['Dracula', 'Bram Stoker'],
+      ['Frankenstein', null]
+    )
+    renderApp(<HighlightImport plan={kindle} />, { kind: 'import', plan: kindle })
+
+    expect(await screen.findAllByRole('button', { name: /, Skip this one$/ })).toHaveLength(4)
+    expect(screen.queryByText('Suggested')).toBeNull()
+  })
+
+  it('lets you change a suggestion, which then stops being marked as one', async () => {
+    const spies = bridge()
+    const kindle = kindlePlan(['Frankenstein', 'Mary Shelley'])
+    renderApp(<HighlightImport plan={kindle} />, { kind: 'import', plan: kindle })
+    const user = userEvent.setup()
+
+    await choose(user, 'Frankenstein', /Meditations/)
+
+    expect(screen.queryByText('Suggested')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Import highlights' }))
+    await waitFor(() =>
+      expect(spies.importHighlights).toHaveBeenCalledWith('D:/documents/My Clippings.txt', [
+        { sourceKey: 'kindle-0', bookId: 2 }
+      ])
+    )
   })
 
   it('shows the passages, since the export names no book', async () => {
@@ -166,11 +266,7 @@ describe('the matching screen', () => {
     renderApp(<HighlightImport plan={plan()} />, { kind: 'import', plan: plan() })
     const user = userEvent.setup()
 
-    await screen.findByRole('option', { name: /Meditations/ })
-    await user.selectOptions(
-      screen.getByLabelText('Book for Calibre book 42'),
-      MEDITATIONS.id.toString()
-    )
+    await choose(user, 'Calibre book 42', /Meditations/)
     await user.click(screen.getByRole('button', { name: 'Import highlights' }))
 
     await waitFor(() =>
@@ -201,8 +297,7 @@ describe('the matching screen', () => {
     renderApp(<HighlightImport plan={both} />, { kind: 'import', plan: both })
     const user = userEvent.setup()
 
-    await screen.findAllByRole('option', { name: /Shelley/ })
-    await user.selectOptions(screen.getByLabelText('Book for Calibre book 42'), '1')
+    await choose(user, 'Calibre book 42', /Shelley/)
     await user.click(screen.getByRole('button', { name: 'Import highlights' }))
 
     await waitFor(() =>
@@ -217,9 +312,11 @@ describe('the matching screen', () => {
     const known = plan({ bookId: 2, knownHighlights: 3 })
     renderApp(<HighlightImport plan={known} />, { kind: 'import', plan: known })
 
-    await screen.findByRole('option', { name: /Meditations/ })
-    const select = screen.getByLabelText('Book for Calibre book 42') as HTMLSelectElement
-    expect(select.value).toBe('2')
+    expect(
+      await screen.findByRole('button', { name: 'Book for Calibre book 42, Meditations' })
+    ).toBeTruthy()
     expect(screen.getByText('2 new, 3 already imported')).toBeTruthy()
+    // A match from an earlier import is not a guess.
+    expect(screen.queryByText('Suggested')).toBeNull()
   })
 })

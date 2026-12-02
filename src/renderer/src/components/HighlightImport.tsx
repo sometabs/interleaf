@@ -1,13 +1,46 @@
-import type { HighlightImportPlan } from '@shared/api'
-import { useState, type ReactNode } from 'react'
+import type { Book, HighlightImportPlan } from '@shared/api'
+import { useMemo, useState, type ReactNode } from 'react'
 
 import { importSummary } from '../lib/highlights'
 import { notify } from '../lib/feedback'
 import { useBooks, useImportHighlights } from '../lib/queries'
 import { SCREEN_NAMES, useView } from '../lib/view'
 import Empty from './Empty'
+import FilterPicker from './FilterPicker'
 
 const NONE = ''
+
+function words(value: string): string[] {
+  return (
+    value
+      .normalize('NFKD')
+      .replace(/\p{Diacritic}/gu, '')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  )
+}
+
+// Exact title and author only, ignoring case, accents, punctuation and name order: a wrong
+// guess would file highlights under another book, so near misses are left to the reader.
+function identity(title: string, author: string | null): string | null {
+  const name = words(author ?? '').sort()
+  return name.length ? `${words(title).join(' ')}\n${name.join(' ')}` : null
+}
+
+function suggestions(plan: HighlightImportPlan, books: Book[]): Map<string, number> {
+  const byIdentity = new Map<string, number[]>()
+  for (const book of books) {
+    const key = identity(book.title, book.author)
+    if (key) byIdentity.set(key, [...(byIdentity.get(key) ?? []), book.id])
+  }
+  const found = new Map<string, number>()
+  for (const book of plan.books) {
+    const key = book.bookId === null ? identity(book.sourceTitle, book.sourceAuthor) : null
+    const matches = key ? byIdentity.get(key) : undefined
+    if (matches?.length === 1) found.set(book.sourceKey, matches[0])
+  }
+  return found
+}
 
 interface Props {
   plan: HighlightImportPlan
@@ -19,8 +52,25 @@ export default function HighlightImport({ plan }: Props): ReactNode {
   const runImport = useImportHighlights()
   const sourceName = plan.source === 'kindle' ? 'Kindle' : 'Calibre'
 
-  const [choice, setChoice] = useState<Record<string, string>>(() =>
-    Object.fromEntries(plan.books.map((book) => [book.sourceKey, book.bookId?.toString() ?? NONE]))
+  const suggested = useMemo(() => suggestions(plan, books), [plan, books])
+  const [picked, setPicked] = useState<Record<string, string>>({})
+  const choice = Object.fromEntries(
+    plan.books.map((book) => [
+      book.sourceKey,
+      picked[book.sourceKey] ??
+        book.bookId?.toString() ??
+        suggested.get(book.sourceKey)?.toString() ??
+        NONE
+    ])
+  )
+  const options = useMemo(
+    () => [
+      { value: NONE, label: 'Skip this one' },
+      ...[...books]
+        .sort((a, b) => a.title.localeCompare(b.title))
+        .map((book) => ({ value: book.id.toString(), label: book.title, detail: book.author }))
+    ],
+    [books]
   )
 
   const links = plan.books
@@ -32,7 +82,10 @@ export default function HighlightImport({ plan }: Props): ReactNode {
     .filter((book) => chosen.has(book.sourceKey))
     .reduce((sum, book) => sum + book.newHighlights, 0)
 
-  const sorted = [...books].sort((a, b) => a.title.localeCompare(b.title))
+  const autoMatched = plan.books.filter(
+    (book) =>
+      picked[book.sourceKey] === undefined && book.bookId === null && suggested.has(book.sourceKey)
+  ).length
 
   async function onImport(): Promise<void> {
     const result = await runImport.mutateAsync({ filePath: plan.filePath, links })
@@ -57,6 +110,12 @@ export default function HighlightImport({ plan }: Props): ReactNode {
             Match each {sourceName} book to a book in your library. Anything left unmatched is
             skipped, and every match is remembered for next time.
           </p>
+          {autoMatched > 0 && (
+            <p className="mt-3 text-[12px] text-ink-faint">
+              {autoMatched} of {plan.books.length} matched by the same title and author. Check them
+              before importing.
+            </p>
+          )}
         </div>
 
         {plan.books.length === 0 ? (
@@ -93,25 +152,28 @@ export default function HighlightImport({ plan }: Props): ReactNode {
                   ))}
                 </ul>
 
-                <select
-                  className="field w-full text-[13px]"
-                  aria-label={`Book for ${book.sourceTitle}`}
-                  value={choice[book.sourceKey] ?? NONE}
-                  onChange={(event) =>
-                    setChoice((current) => ({
-                      ...current,
-                      [book.sourceKey]: event.target.value
-                    }))
-                  }
-                >
-                  <option value={NONE}>Skip this one</option>
-                  {sorted.map((candidate) => (
-                    <option key={candidate.id} value={candidate.id}>
-                      {candidate.title}
-                      {candidate.author ? ` · ${candidate.author}` : ''}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-3">
+                  <div className="min-w-0 flex-1">
+                    <FilterPicker
+                      wide
+                      label={`Book for ${book.sourceTitle}`}
+                      searchLabel="Search your library"
+                      options={options}
+                      value={choice[book.sourceKey]}
+                      active={choice[book.sourceKey] !== NONE}
+                      onChange={(value) =>
+                        setPicked((current) => ({ ...current, [book.sourceKey]: value }))
+                      }
+                    />
+                  </div>
+                  {picked[book.sourceKey] === undefined &&
+                    book.bookId === null &&
+                    suggested.has(book.sourceKey) && (
+                      <span className="shrink-0 rounded-control bg-accent-soft px-2 py-0.5 text-[11px] text-accent">
+                        Suggested
+                      </span>
+                    )}
+                </div>
               </div>
             ))}
           </div>
