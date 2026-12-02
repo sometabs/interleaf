@@ -172,6 +172,12 @@ export async function scoreSemanticCandidates(
       similarity: cosine(vectors.get(profile.text)!, vector)
     }))
     const strongestRawPositive = Math.max(...matches.map(({ similarity }) => similarity))
+    // The same for every source book, so it is worked out once here, not once per source.
+    const supportingMatches = [...matches]
+      .sort((left, right) => right.similarity - left.similarity)
+      .slice(0, 3)
+    const support =
+      supportingMatches.reduce((sum, match) => sum + match.similarity, 0) / supportingMatches.length
     const strongestNegative = negativeProfile.reduce((highest, profile) => {
       const similarity = cosine(vectors.get(profile.text)!, vector)
       return Math.max(highest, similarity * Math.min(1, Math.abs(profile.weight) / 0.75))
@@ -181,6 +187,7 @@ export async function scoreSemanticCandidates(
       candidate,
       vector,
       matches,
+      support,
       negativePenalty: Math.max(0, strongestNegative - strongestRawPositive) * 0.5
     }
   })
@@ -220,12 +227,6 @@ export async function scoreSemanticCandidates(
       return ranked.map((item, rank) => {
         const similarity = item.matches[sourceIndex].similarity
         const rankQuality = 1 - rank / proposalsPerSource
-        const supportingMatches = [...item.matches]
-          .sort((left, right) => right.similarity - left.similarity)
-          .slice(0, 3)
-        const support =
-          supportingMatches.reduce((sum, match) => sum + match.similarity, 0) /
-          supportingMatches.length
         const ratingStrength = source.weight / strongestPositiveWeight
 
         return {
@@ -241,7 +242,7 @@ export async function scoreSemanticCandidates(
             publishedYear: item.candidate.publishedYear ?? null,
             description: item.candidate.description,
             score:
-              ratingStrength * similarity * (rankQuality * 0.75 + 0.2 + support * 0.05) -
+              ratingStrength * similarity * (rankQuality * 0.75 + 0.2 + item.support * 0.05) -
               item.negativePenalty,
             becauseOf: { bookId: source.book.bookId, title: source.book.title },
             subjects: [...item.candidate.subjects]

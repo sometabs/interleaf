@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { RecommendationNode } from '../src/shared/api'
-import type { CandidateInput, ProfileBook } from '../src/main/services/recommender'
+import {
+  prepareRecommendationRun,
+  type CandidateInput,
+  type ProfileBook
+} from '../src/main/services/recommender'
 import { hybridRecommend, hybridRecommendTree } from '../src/main/services/hybrid'
-import type { SemanticEmbedder } from '../src/main/services/semantic'
+import { scoreSemanticCandidates, type SemanticEmbedder } from '../src/main/services/semantic'
 
 function libraryBook(overrides: Partial<ProfileBook> = {}): ProfileBook {
   return {
@@ -216,5 +220,59 @@ describe('meaning-based matching in Hybrid', () => {
     expect(
       all.filter((book) => book.depth === 1).every((book) => book.similarityToParent === 1)
     ).toBe(true)
+  })
+
+  it('keeps ranking a mixed library exactly as before', async () => {
+    const seeded = (start: number): (() => number) => {
+      let state = start
+      return () => (state = (state * 1103515245 + 12345) % 2147483648) / 2147483648
+    }
+    const embedder: SemanticEmbedder = async (texts) =>
+      new Map(
+        texts.map((text) => {
+          const number = Number(/\d+/.exec(text)?.[0] ?? 0)
+          const random = seeded(number * 7919 + (text.includes('Another') ? 1 : 0) + 1)
+          return [text, [random(), random(), random(), random()]]
+        })
+      )
+    const library = [5, 4, 4.5, 3, 2, 1].map((rating, i) =>
+      libraryBook({
+        bookId: i + 1,
+        title: `Book ${i}`,
+        author: `Author ${i}`,
+        rating,
+        subjects: [],
+        description: `Library description ${i}`
+      })
+    )
+    const candidates = Array.from({ length: 40 }, (_, i) =>
+      candidate({
+        olid: `OL${i}W`,
+        title: `Candidate ${i}`,
+        author: `Writer ${i % 13}`,
+        subjects: [],
+        description: `Another description ${i}`
+      })
+    )
+    const run = prepareRecommendationRun(library, candidates, { now: 1_750_000_000, limit: 6 })
+
+    const { scored } = await scoreSemanticCandidates(run, {}, '', noProgress, embedder)
+
+    expect(
+      scored
+        .slice(0, 6)
+        .map(({ recommendation }) => [
+          recommendation.olid,
+          Number(recommendation.score.toFixed(6)),
+          recommendation.becauseOf?.bookId
+        ])
+    ).toEqual([
+      ['OL6W', 1.212431, 2],
+      ['OL19W', 1.080078, 2],
+      ['OL19W', 1.060816, 3],
+      ['OL34W', 1.037406, 2],
+      ['OL23W', 0.994908, 2],
+      ['OL1W', 0.988791, 3]
+    ])
   })
 })
