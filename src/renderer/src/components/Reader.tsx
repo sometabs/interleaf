@@ -38,6 +38,7 @@ import {
   useUpdateNote,
   useUpdateBook
 } from '../lib/queries'
+import { closeFoliateView, stopFoliateRedraws } from '../lib/foliate'
 import { overlapOf, unionOf, type Overlap } from '../lib/quoteOverlap'
 import { isQuote, passageOf, QUOTE_KIND, samePassage, splitNote } from '../lib/quotes'
 import {
@@ -70,6 +71,7 @@ interface FoliateBook {
     anchor: (doc: Document) => Element | Range | null
   }
   sections: { createDocument?: () => Promise<Document> }[]
+  destroy?: () => void
 }
 
 interface Relocation {
@@ -93,6 +95,7 @@ interface SearchGroup {
 
 interface FoliateRenderer extends HTMLElement {
   setStyles?: (css: string) => void
+  render?: () => void
   page?: number
   pages?: number
   // One per column on screen.
@@ -829,11 +832,12 @@ export default function Reader({ bookId, at }: { bookId: number; at?: string }):
       saveTime()
       cancelled = true
       flush()
-      view.close?.()
-      view.remove()
+      closeFoliateView(view)
       viewRef.current = null
     }
   }, [bookId, at])
+  // React removes the page before effect cleanups run, so a redraw can land in between.
+  useLayoutEffect(() => () => stopFoliateRedraws(viewRef.current), [bookId, at])
 
   const { flow, pages, width, margin } = look
   useEffect(() => {
